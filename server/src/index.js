@@ -10,6 +10,7 @@ import {
 import { spin } from './slots.js';
 import { dropBall } from './plinko.js';
 import { createCrashGame } from './crash.js';
+import * as blackjack from './blackjack.js';
 
 // Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
 // client, and picking it up here would make Express collide with Vite.
@@ -154,6 +155,42 @@ app.post('/api/games/plinko/drop', (req, res) => {
     sendError(res, err);
   }
 });
+
+// ---------- blackjack ----------
+
+// Stateful per-player hand: deal debits, hit/stand/double mutate the same
+// server-side session, payout credits at hand end. The dealer's hole card is
+// never present in responses until the hand is over.
+
+app.post('/api/games/blackjack/deal', (req, res) => {
+  const { playerId } = req.body ?? {};
+  const bet = Math.trunc(Number(req.body?.bet));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isFinite(bet) || bet < 1 || bet > 500) {
+    return res.status(400).json({ error: 'bet must be between 1 and 500' });
+  }
+  try {
+    const state = blackjack.deal(playerId, bet);
+    pushWallet(playerId, state.balance);
+    res.json(state);
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+for (const action of ['hit', 'stand', 'double']) {
+  app.post(`/api/games/blackjack/${action}`, (req, res) => {
+    const { playerId } = req.body ?? {};
+    if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+    try {
+      const state = blackjack[action](playerId);
+      pushWallet(playerId, state.balance);
+      res.json(state);
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+}
 
 // ---------- crash ----------
 

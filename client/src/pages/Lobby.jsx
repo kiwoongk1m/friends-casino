@@ -12,8 +12,8 @@ const GAMES = [
     path: '/blackjack',
     icon: '🃏',
     title: 'Blackjack',
-    desc: 'Beat the dealer to 21.',
-    status: 'Coming soon',
+    desc: 'Hit, stand, double. Blackjack pays 3:2.',
+    status: 'Playable',
   },
   {
     path: '/poker',
