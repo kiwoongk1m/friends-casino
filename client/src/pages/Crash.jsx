@@ -16,6 +16,7 @@ export default function Crash() {
   const [multiplier, setMultiplier] = useState(1);
   const [countdown, setCountdown] = useState(0); // ms left in betting/intermission
   const [betInput, setBetInput] = useState('25');
+  const [autoInput, setAutoInput] = useState(''); // optional auto cash-out target
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lastResult, setLastResult] = useState(null); // { type: 'win'|'lose', ... }
@@ -75,11 +76,19 @@ export default function Crash() {
       setError('Enter a bet of at least 1');
       return;
     }
+    let auto = null;
+    if (autoInput.trim() !== '') {
+      auto = Number(autoInput);
+      if (!Number.isFinite(auto) || auto <= 1) {
+        setError('Auto cash out must be greater than 1.00');
+        return;
+      }
+    }
     setBusy(true);
     setError('');
     setLastResult(null);
     try {
-      const { balance } = await api.crashBet(player.id, amount);
+      const { balance } = await api.crashBet(player.id, amount, auto);
       setBalance(balance);
     } catch (err) {
       setError(err.message);
@@ -121,7 +130,12 @@ export default function Crash() {
           <>
             <div className="crash-phase">Place your bets</div>
             <div className="crash-mult crash-countdown">{(countdown / 1000).toFixed(1)}s</div>
-            {myBet && <div className="text-win">Bet locked in: {myBet.amount} 🪙 — get ready!</div>}
+            {myBet && (
+              <div className="text-win">
+                Bet locked in: {myBet.amount} 🪙
+                {myBet.auto != null && ` (auto @ ${myBet.auto.toFixed(2)}x)`} — get ready!
+              </div>
+            )}
           </>
         )}
         {game.phase === 'running' && (
@@ -178,6 +192,18 @@ export default function Crash() {
               onChange={(e) => setBetInput(e.target.value)}
               disabled={busy || game.phase !== 'betting' || !!myBet}
             />
+            <label className="crash-auto">
+              <span className="muted">auto @</span>
+              <input
+                type="number"
+                min="1.01"
+                step="0.01"
+                placeholder="2.00x"
+                value={autoInput}
+                onChange={(e) => setAutoInput(e.target.value)}
+                disabled={busy || game.phase !== 'betting' || !!myBet}
+              />
+            </label>
             <button
               className="btn btn-spin"
               onClick={onPlaceBet}
@@ -211,7 +237,12 @@ export default function Crash() {
                     {b.name}
                     {b.playerId === player.id && <span className="muted"> (you)</span>}
                   </td>
-                  <td>{b.amount.toLocaleString()} 🪙</td>
+                  <td>
+                    {b.amount.toLocaleString()} 🪙
+                    {b.auto != null && (
+                      <span className="muted"> · auto @ {b.auto.toFixed(2)}x</span>
+                    )}
+                  </td>
                   <td>
                     {b.cashedOut !== null ? (
                       <span className="text-win">

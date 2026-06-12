@@ -86,9 +86,35 @@ export function createCrashGame(io, pushWallet) {
   function tick() {
     const seconds = (Date.now() - round.startedAt) / 1000;
     const m = Math.exp(GROWTH_RATE * seconds);
+    // Auto cash-outs are settled before the crash check so that any target
+    // strictly below the crash point always pays — even when a single tick
+    // jumps past both the target and the crash point. We credit at the
+    // player's *target*, not the (possibly higher) tick value: the target is
+    // the price they locked in, and P(surviving to the target) already makes
+    // paying exactly that amount fair. A target equal to the crash point
+    // busts (the round crashes "at" that multiplier), same as manual play.
+    const settled = settleAutoCashouts(m);
     if (m >= round.crashPoint) return crash();
     round.multiplier = Math.floor(m * 100) / 100;
+    if (settled) broadcast();
     io.emit('crash:tick', { multiplier: round.multiplier });
+  }
+
+  /** Returns true if any bet was auto-cashed this tick. */
+  function settleAutoCashouts(m) {
+    let settled = false;
+    for (const bet of round.bets.values()) {
+      if (bet.cashedOut !== null || bet.auto === null) continue;
+      if (bet.auto <= m && bet.auto < round.crashPoint) {
+        const payout = Math.floor(bet.amount * bet.auto);
+        const balance = applyTransaction(bet.playerId, payout, 'payout', 'crash');
+        bet.cashedOut = bet.auto;
+        bet.payout = payout;
+        pushWallet(bet.playerId, balance);
+        settled = true;
+      }
+    }
+    return settled;
   }
 
   function crash() {
@@ -102,7 +128,7 @@ export function createCrashGame(io, pushWallet) {
   }
 
   /** Debit immediately; one bet per player per round, betting phase only. */
-  function placeBet(playerId, amount) {
+  function placeBet(playerId, amount, autoCashout = null) {
     if (round.phase !== 'betting')
       throw gameError('BAD_PHASE', 'Betting is closed — wait for the next round');
     if (round.bets.has(playerId))
@@ -115,6 +141,7 @@ export function createCrashGame(io, pushWallet) {
       playerId,
       name: player.name,
       amount,
+      auto: autoCashout, // optional auto cash-out target (> 1.00), or null
       cashedOut: null, // multiplier at cashout, or null while riding
       payout: null,
     });

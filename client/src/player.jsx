@@ -21,7 +21,6 @@ export function PlayerProvider({ children }) {
   const [balance, setBalance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
-  const [lastHeartbeat, setLastHeartbeat] = useState(null);
   const [socket, setSocket] = useState(null); // exposed so game pages can subscribe
   const socketRef = useRef(null);
 
@@ -54,7 +53,6 @@ export function PlayerProvider({ children }) {
     });
     socket.on('disconnect', () => setConnected(false));
     socket.on('wallet:update', ({ balance }) => setBalance(balance));
-    socket.on('server:heartbeat', ({ ts }) => setLastHeartbeat(ts));
     return () => {
       socket.disconnect();
       socketRef.current = null;
@@ -80,7 +78,6 @@ export function PlayerProvider({ children }) {
     setBalance,
     loading,
     connected,
-    lastHeartbeat,
     socket,
     join,
     claim,

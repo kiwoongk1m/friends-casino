@@ -28,10 +28,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ playerId, bet }),
     }),
-  crashBet: (playerId, bet) =>
-    request('/api/games/crash/bet', {
+  dropPlinko: (playerId, bet) =>
+    request('/api/games/plinko/drop', {
       method: 'POST',
       body: JSON.stringify({ playerId, bet }),
+    }),
+  crashBet: (playerId, bet, autoCashout = null) =>
+    request('/api/games/crash/bet', {
+      method: 'POST',
+      body: JSON.stringify({ playerId, bet, autoCashout }),
     }),
   crashCashout: (playerId) =>
     request('/api/games/crash/cashout', {

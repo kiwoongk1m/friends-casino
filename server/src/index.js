@@ -8,6 +8,7 @@ import {
   getTransactions,
 } from './db.js';
 import { spin } from './slots.js';
+import { dropBall } from './plinko.js';
 import { createCrashGame } from './crash.js';
 
 // Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
@@ -33,12 +34,6 @@ io.on('connection', (socket) => {
     }
   });
 });
-
-// Heartbeat: proves the socket pipe works end-to-end, and gives every game
-// page a live "server tick" to hang behavior off later (crash rounds, etc.)
-setInterval(() => {
-  io.emit('server:heartbeat', { ts: Date.now() });
-}, 3000);
 
 function pushWallet(playerId, balance) {
   io.to(`player:${playerId}`).emit('wallet:update', { balance });
@@ -137,12 +132,9 @@ app.post('/api/games/slots/spin', (req, res) => {
   }
 });
 
-// ---------- crash ----------
+// ---------- plinko ----------
 
-// Single global round loop shared by everyone; starts cycling immediately.
-const crashGame = createCrashGame(io, pushWallet);
-
-app.post('/api/games/crash/bet', (req, res) => {
+app.post('/api/games/plinko/drop', (req, res) => {
   const { playerId } = req.body ?? {};
   const bet = Math.trunc(Number(req.body?.bet));
   if (!playerId) return res.status(400).json({ error: 'playerId is required' });
@@ -150,7 +142,43 @@ app.post('/api/games/crash/bet', (req, res) => {
     return res.status(400).json({ error: 'bet must be between 1 and 1000' });
   }
   try {
-    res.json(crashGame.placeBet(playerId, bet));
+    // Debit the bet first — overdraft check happens here.
+    let balance = applyTransaction(playerId, -bet, 'bet', 'plinko');
+    const result = dropBall(bet);
+    if (result.payout > 0) {
+      balance = applyTransaction(playerId, result.payout, 'payout', 'plinko');
+    }
+    pushWallet(playerId, balance);
+    res.json({ ...result, bet, balance });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ---------- crash ----------
+
+// Single global round loop shared by everyone; starts cycling immediately.
+const crashGame = createCrashGame(io, pushWallet);
+
+app.post('/api/games/crash/bet', (req, res) => {
+  const { playerId, autoCashout } = req.body ?? {};
+  const bet = Math.trunc(Number(req.body?.bet));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isFinite(bet) || bet < 1 || bet > 1000) {
+    return res.status(400).json({ error: 'bet must be between 1 and 1000' });
+  }
+  // Optional auto cash-out target: must be > 1.00x; stored to 2 decimals.
+  let auto = null;
+  if (autoCashout !== undefined && autoCashout !== null && autoCashout !== '') {
+    auto = Math.round(Number(autoCashout) * 100) / 100;
+    if (!Number.isFinite(auto) || auto <= 1 || auto > 1000) {
+      return res
+        .status(400)
+        .json({ error: 'auto cash out must be greater than 1.00' });
+    }
+  }
+  try {
+    res.json(crashGame.placeBet(playerId, bet, auto));
   } catch (err) {
     sendError(res, err);
   }

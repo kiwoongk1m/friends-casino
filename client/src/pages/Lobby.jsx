@@ -26,8 +26,8 @@ const GAMES = [
     path: '/plinko',
     icon: '🔴',
     title: 'Plinko',
-    desc: 'Drop the ball, pray for the edges.',
-    status: 'Coming soon',
+    desc: 'Drop the ball, pray for the edges. 26x corners.',
+    status: 'Playable',
   },
   {
     path: '/crash',
