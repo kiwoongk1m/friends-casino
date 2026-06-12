@@ -1,0 +1,140 @@
+import express from 'express';
+import { createServer } from 'node:http';
+import { Server } from 'socket.io';
+import {
+  createPlayer,
+  getPlayer,
+  applyTransaction,
+  getTransactions,
+} from './db.js';
+import { spin } from './slots.js';
+
+// Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
+// client, and picking it up here would make Express collide with Vite.
+const PORT = process.env.API_PORT || 3001;
+
+const app = express();
+app.use(express.json());
+
+const httpServer = createServer(app);
+const io = new Server(httpServer); // same-origin via Vite proxy, no CORS needed
+
+// ---------- real-time ----------
+
+io.on('connection', (socket) => {
+  // Client tells us who it is; we put it in a per-player room so wallet
+  // updates can be pushed from anywhere on the server.
+  socket.on('register', (playerId) => {
+    if (typeof playerId === 'string' && playerId) {
+      socket.join(`player:${playerId}`);
+      const player = getPlayer(playerId);
+      if (player) socket.emit('wallet:update', { balance: player.balance });
+    }
+  });
+});
+
+// Heartbeat: proves the socket pipe works end-to-end, and gives every game
+// page a live "server tick" to hang behavior off later (crash rounds, etc.)
+setInterval(() => {
+  io.emit('server:heartbeat', { ts: Date.now() });
+}, 3000);
+
+function pushWallet(playerId, balance) {
+  io.to(`player:${playerId}`).emit('wallet:update', { balance });
+}
+
+// ---------- helpers ----------
+
+function sendError(res, err) {
+  if (err.code === 'NOT_FOUND') return res.status(404).json({ error: 'Player not found' });
+  if (err.code === 'INSUFFICIENT_FUNDS')
+    return res.status(400).json({ error: 'Not enough tokens' });
+  console.error(err);
+  return res.status(500).json({ error: 'Internal error' });
+}
+
+// ---------- player / wallet API ----------
+
+app.post('/api/players', (req, res) => {
+  const name = String(req.body?.name ?? '').trim().slice(0, 30);
+  if (!name) return res.status(400).json({ error: 'Name is required' });
+  res.status(201).json(createPlayer(name));
+});
+
+app.get('/api/players/:id', (req, res) => {
+  const player = getPlayer(req.params.id);
+  if (!player) return res.status(404).json({ error: 'Player not found' });
+  res.json(player);
+});
+
+app.get('/api/players/:id/transactions', (req, res) => {
+  const player = getPlayer(req.params.id);
+  if (!player) return res.status(404).json({ error: 'Player not found' });
+  res.json(getTransactions(req.params.id));
+});
+
+// Free token claim: only available when you're broke-ish, so it can't be
+// used to print money mid-session.
+const CLAIM_AMOUNT = 1000;
+const CLAIM_THRESHOLD = 100;
+
+app.post('/api/players/:id/claim', (req, res) => {
+  const player = getPlayer(req.params.id);
+  if (!player) return res.status(404).json({ error: 'Player not found' });
+  if (player.balance >= CLAIM_THRESHOLD) {
+    return res.status(400).json({
+      error: `Free tokens unlock when your balance drops below ${CLAIM_THRESHOLD}`,
+    });
+  }
+  try {
+    const balance = applyTransaction(player.id, CLAIM_AMOUNT, 'claim');
+    pushWallet(player.id, balance);
+    res.json({ balance, claimed: CLAIM_AMOUNT });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Generic debit/credit — game pages can stub bet/payout flows against this.
+app.post('/api/players/:id/transactions', (req, res) => {
+  const amount = Number(req.body?.amount);
+  const type = req.body?.type === 'payout' ? 'payout' : req.body?.type === 'bet' ? 'bet' : 'adjust';
+  const game = typeof req.body?.game === 'string' ? req.body.game : null;
+  if (!Number.isFinite(amount) || amount === 0) {
+    return res.status(400).json({ error: 'amount must be a non-zero number' });
+  }
+  try {
+    const balance = applyTransaction(req.params.id, amount, type, game);
+    pushWallet(req.params.id, balance);
+    res.json({ balance });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ---------- slots ----------
+
+app.post('/api/games/slots/spin', (req, res) => {
+  const { playerId } = req.body ?? {};
+  const bet = Math.trunc(Number(req.body?.bet));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isFinite(bet) || bet < 1 || bet > 500) {
+    return res.status(400).json({ error: 'bet must be between 1 and 500' });
+  }
+  try {
+    // Debit the bet first — overdraft check happens here.
+    let balance = applyTransaction(playerId, -bet, 'bet', 'slots');
+    const result = spin(bet);
+    if (result.payout > 0) {
+      balance = applyTransaction(playerId, result.payout, 'payout', 'slots');
+    }
+    pushWallet(playerId, balance);
+    res.json({ ...result, bet, balance });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+httpServer.listen(PORT, () => {
+  console.log(`casino server listening on http://localhost:${PORT}`);
+});

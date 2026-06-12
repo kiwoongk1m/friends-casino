@@ -1,0 +1,62 @@
+import { Link } from 'react-router-dom';
+
+const GAMES = [
+  {
+    path: '/slots',
+    icon: '🎰',
+    title: 'Slots',
+    desc: 'Pull the lever. Three 7s pays 150x.',
+    status: 'Playable',
+  },
+  {
+    path: '/blackjack',
+    icon: '🃏',
+    title: 'Blackjack',
+    desc: 'Beat the dealer to 21.',
+    status: 'Coming soon',
+  },
+  {
+    path: '/poker',
+    icon: '♠️',
+    title: "Texas Hold'em",
+    desc: 'Multiplayer poker with your friends.',
+    status: 'Coming soon',
+  },
+  {
+    path: '/plinko',
+    icon: '🔴',
+    title: 'Plinko',
+    desc: 'Drop the ball, pray for the edges.',
+    status: 'Coming soon',
+  },
+  {
+    path: '/crash',
+    icon: '📈',
+    title: 'Crash',
+    desc: 'Cash out before the multiplier explodes.',
+    status: 'Coming soon',
+  },
+];
+
+export default function Lobby() {
+  return (
+    <div>
+      <h1>Lobby</h1>
+      <p className="muted">Pick a game. Tokens are fake; the trash talk is real.</p>
+      <div className="game-grid">
+        {GAMES.map((g) => (
+          <Link key={g.path} to={g.path} className="game-card">
+            <span className="game-icon">{g.icon}</span>
+            <h2>{g.title}</h2>
+            <p>{g.desc}</p>
+            <span
+              className={`badge ${g.status === 'Playable' ? 'badge-live' : ''}`}
+            >
+              {g.status}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}

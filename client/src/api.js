@@ -1,0 +1,31 @@
+async function request(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+export const api = {
+  createPlayer: (name) =>
+    request('/api/players', { method: 'POST', body: JSON.stringify({ name }) }),
+  getPlayer: (id) => request(`/api/players/${id}`),
+  claim: (id) => request(`/api/players/${id}/claim`, { method: 'POST' }),
+  transact: (id, payload) =>
+    request(`/api/players/${id}/transactions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getTransactions: (id) => request(`/api/players/${id}/transactions`),
+  spinSlots: (playerId, bet) =>
+    request('/api/games/slots/spin', {
+      method: 'POST',
+      body: JSON.stringify({ playerId, bet }),
+    }),
+};

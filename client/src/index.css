@@ -1,0 +1,344 @@
+:root {
+  --bg: #0d1117;
+  --bg-card: #161b27;
+  --bg-card-hover: #1c2333;
+  --border: #2a3245;
+  --text: #d7dce6;
+  --muted: #8b94a7;
+  --gold: #f5c542;
+  --green: #3fcf6e;
+  --red: #f0556a;
+  --accent: #6c8cff;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+h1 {
+  margin-top: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+.text-win {
+  color: var(--green);
+  font-weight: 700;
+}
+.text-lose {
+  color: var(--red);
+  font-weight: 600;
+}
+
+/* ---------- layout ---------- */
+
+.app {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 12px 24px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.brand {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.nav {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.nav a {
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--text);
+}
+.nav a:hover {
+  background: var(--bg-card-hover);
+}
+.nav a.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.player-name {
+  color: var(--muted);
+}
+
+.content {
+  flex: 1;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 24px;
+}
+
+.footer {
+  text-align: center;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- wallet ---------- */
+
+.wallet {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+}
+
+.wallet-balance {
+  font-weight: 800;
+  color: var(--gold);
+  min-width: 70px;
+  text-align: right;
+}
+
+.wallet-error {
+  color: var(--red);
+  font-size: 0.8rem;
+  max-width: 240px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.dot-on {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+.dot-off {
+  background: var(--red);
+}
+
+/* ---------- buttons & forms ---------- */
+
+.btn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-small {
+  padding: 5px 12px;
+  font-size: 0.85rem;
+}
+.btn-active {
+  background: var(--gold);
+  color: #1a1a1a;
+}
+
+input {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 10px 14px;
+  font-size: 1rem;
+}
+input:focus {
+  outline: 2px solid var(--accent);
+}
+
+/* ---------- join screen ---------- */
+
+.join-screen {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px;
+}
+
+.join-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ---------- lobby ---------- */
+
+.game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.game-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.1s, background 0.1s;
+}
+.game-card:hover {
+  background: var(--bg-card-hover);
+  transform: translateY(-2px);
+}
+.game-card h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.game-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.game-icon {
+  font-size: 2rem;
+}
+
+.badge {
+  align-self: flex-start;
+  margin-top: 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--muted);
+}
+.badge-live {
+  background: rgba(63, 207, 110, 0.15);
+  color: var(--green);
+}
+
+/* ---------- slots ---------- */
+
+.slots {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.reels {
+  display: flex;
+  gap: 14px;
+}
+
+.reel {
+  width: 110px;
+  height: 110px;
+  background: var(--bg-card);
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3.2rem;
+}
+.reel-spinning {
+  border-color: var(--gold);
+}
+
+.result-line {
+  min-height: 1.5em;
+  font-size: 1.15rem;
+}
+
+.bet-row {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-spin {
+  font-size: 1.2rem;
+  padding: 14px 36px;
+  background: var(--gold);
+  color: #1a1a1a;
+}
+
+.paytable {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.paytable table {
+  margin: 8px auto 0;
+  border-collapse: collapse;
+}
+.paytable td {
+  padding: 2px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---------- placeholders ---------- */
+
+.placeholder {
+  max-width: 560px;
+}
+
+.heartbeat-box {
+  margin-top: 20px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
