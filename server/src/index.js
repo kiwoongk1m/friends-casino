@@ -1,13 +1,17 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { Server } from 'socket.io';
 import {
   createPlayer,
   getPlayer,
   applyTransaction,
   getTransactions,
+  recordSpin,
 } from './db.js';
-import { spin } from './slots.js';
+import { playSpin } from './slots2/engine.js';
+import { createRng } from './slots2/rng.js';
+import slotsConfig from './slots2/config.medium.js';
 import { dropBall } from './plinko.js';
 import { createCrashGame } from './crash.js';
 import { createPokerTable } from './poker.js';
@@ -111,24 +115,37 @@ app.post('/api/players/:id/transactions', (req, res) => {
   }
 });
 
-// ---------- slots ----------
+// ---------- slots (Slots 2.0 "Midnight Vault", 3x5 / 20 lines) ----------
+
+// One seeded spin: debit stake -> playSpin (features fully resolved) -> one
+// aggregate credit. The (seed, configVersion, stake) triple is stored in the
+// `spins` audit table so any outcome replays via scripts/slots2-replay.mjs.
 
 app.post('/api/games/slots/spin', (req, res) => {
   const { playerId } = req.body ?? {};
   const bet = Math.trunc(Number(req.body?.bet));
   if (!playerId) return res.status(400).json({ error: 'playerId is required' });
-  if (!Number.isFinite(bet) || bet < 1 || bet > 500) {
-    return res.status(400).json({ error: 'bet must be between 1 and 500' });
+  if (!Number.isFinite(bet) || bet < 20 || bet > 500) {
+    return res.status(400).json({ error: 'bet must be between 20 and 500' });
   }
   try {
     // Debit the bet first — overdraft check happens here.
     let balance = applyTransaction(playerId, -bet, 'bet', 'slots');
-    const result = spin(bet);
-    if (result.payout > 0) {
-      balance = applyTransaction(playerId, result.payout, 'payout', 'slots');
+    const seed = randomBytes(16);
+    const result = playSpin(slotsConfig, createRng(seed), bet);
+    recordSpin({
+      playerId,
+      game: 'slots',
+      stake: bet,
+      payout: result.totalPayout,
+      seed: seed.toString('hex'),
+      configVersion: slotsConfig.configVersion,
+    });
+    if (result.totalPayout > 0) {
+      balance = applyTransaction(playerId, result.totalPayout, 'payout', 'slots');
     }
     pushWallet(playerId, balance);
-    res.json({ ...result, bet, balance });
+    res.json({ engine: `slots2/${slotsConfig.configVersion}`, ...result, bet, balance });
   } catch (err) {
     sendError(res, err);
   }

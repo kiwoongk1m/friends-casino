@@ -28,6 +28,19 @@ db.exec(`
     balance_after INTEGER NOT NULL,
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  -- Audit trail for seeded-RNG games: (seed, config_version, stake) replays
+  -- the exact outcome via scripts/slots2-replay.mjs.
+  CREATE TABLE IF NOT EXISTS spins (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id      TEXT NOT NULL REFERENCES players(id),
+    game           TEXT NOT NULL,             -- 'slots'
+    stake          INTEGER NOT NULL,
+    payout         INTEGER NOT NULL,
+    seed           TEXT NOT NULL,             -- hex, >= 16 bytes
+    config_version TEXT NOT NULL,             -- e.g. 'medium-1'
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 const STARTING_BALANCE = 1000;
@@ -83,6 +96,16 @@ export function applyTransaction(playerId, amount, type, game = null) {
     db.exec('ROLLBACK');
     throw err;
   }
+}
+
+/** Record one seeded spin in the audit table. Returns the row id. */
+export function recordSpin({ playerId, game, stake, payout, seed, configVersion }) {
+  const { lastInsertRowid } = db
+    .prepare(
+      'INSERT INTO spins (player_id, game, stake, payout, seed, config_version) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(playerId, game, stake, payout, seed, configVersion);
+  return lastInsertRowid;
 }
 
 export function getTransactions(playerId, limit = 20) {

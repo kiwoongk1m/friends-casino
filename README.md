@@ -22,7 +22,7 @@ Open http://localhost:5173 — enter a name, get 1,000 tokens, play Slots, Black
 
 ```
 client/   Vite React app (pages in src/pages, wallet state in src/player.jsx)
-server/   Express API + Socket.IO (src/index.js), DB layer (src/db.js), game logic (src/slots.js, src/blackjack.js, src/crash.js, src/plinko.js, src/poker.js)
+server/   Express API + Socket.IO (src/index.js), DB layer (src/db.js), game logic (src/slots2/, src/blackjack.js, src/crash.js, src/plinko.js, src/poker.js)
 ```
 
 ## API
@@ -32,7 +32,7 @@ server/   Express API + Socket.IO (src/index.js), DB layer (src/db.js), game log
 - `POST /api/players/:id/claim` — free 1,000 tokens (only when balance < 100)
 - `POST /api/players/:id/transactions` `{amount, type, game}` — generic debit/credit
 - `GET /api/players/:id/transactions` — recent ledger entries
-- `POST /api/games/slots/spin` `{playerId, bet}` — server-side slots round
+- `POST /api/games/slots/spin` `{playerId, bet}` — one Midnight Vault spin (bet 20–500); the response is a versioned SpinResult (`engine: "slots2/medium-1"`) with `window`, `lineWins`, `wilds`, scatter pays, any fully-resolved bonus (`freeSpins` / `pick` / `holdWin`), `totalPayout`, and the new `balance`
 - `POST /api/games/plinko/drop` `{playerId, bet}` — server rolls the 12-bounce path; returns `path`, `slot`, `multiplier`, `payout`
 - `POST /api/games/blackjack/deal` `{playerId, bet}` — debit the bet, deal a new hand (1–500 tokens)
 - `POST /api/games/blackjack/hit` / `/stand` / `/double` `{playerId}` — play out the current hand; `/double` debits a second bet, deals exactly one card, then auto-stands
@@ -52,4 +52,4 @@ Texas Hold'em is one global 6-max table (blinds 5/10) that deals automatically w
 
 Plinko is a 12-row Galton board (13 slots, binomial path from 12 crypto-RNG coin flips). Multipliers run 26x at the edges down to 0.4x in the middle; expected return ≈ 96.1% (EV math in `server/src/plinko.js`).
 
-Slots 2.0 ("Midnight Vault", 3×5/20-line) is in progress: the design lives in `docs/slots-3x5-upgrade.md`, and the stage-1 math engine (pure, seeded, Monte Carlo-gated via `scripts/slots2-rtp.mjs`) lives in `server/src/slots2/` — no player-facing change yet.
+Slots is "Midnight Vault": 3×5 reels, 20 fixed paylines, multiplier wilds (×2/×3, stacking), scatter free spins with a rising Heat multiplier, Pick-a-Prize, and Hold & Win — all resolved server-side in a single request with one debit and one aggregate credit. The math engine (`server/src/slots2/`) is pure and seeded: every spin's `(seed, configVersion, stake)` is stored in the `spins` audit table and replays exactly via `node scripts/slots2-replay.mjs <seedHex> [stake]`. Target RTP 96.0%, Monte Carlo-gated via `scripts/slots2-rtp.mjs`; the full design is in `docs/slots-3x5-upgrade.md`. Bonus rounds currently show as a summary overlay (interactive bonus UIs are stage 3).

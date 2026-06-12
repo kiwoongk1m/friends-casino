@@ -352,10 +352,20 @@ export function playSpin(config, rng, stake) {
   const scatterCount = Math.min(countOf(cells, c.scatId), 5);
   const scatterPay = scatterCount >= 3 ? stake * c.scatterPays[scatterCount] : 0;
 
+  // Per-cell wild multipliers (cell = reel * 3 + row) — presentation data for
+  // the UI's x2/x3 badges; the math already consumed them via evalLines.
+  const wilds = [];
+  if (wildMults) {
+    for (let i = 0; i < CELLS; i++) {
+      if (cells[i] === c.wildId) wilds.push({ cell: i, multiplier: wildMults[i] });
+    }
+  }
+
   const result = {
     configVersion: config.configVersion,
     stake,
     window: windowNames(c, cells),
+    wilds,
     lineWins,
     linesTotal,
     scatterCount,

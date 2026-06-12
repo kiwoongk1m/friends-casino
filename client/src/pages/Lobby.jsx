@@ -5,7 +5,7 @@ const GAMES = [
     path: '/slots',
     icon: '🎰',
     title: 'Slots',
-    desc: 'Pull the lever. Three 7s pays 150x.',
+    desc: 'Midnight Vault — 3×5, 20 lines. Wilds, free spins, Hold & Win.',
     status: 'Playable',
   },
   {
