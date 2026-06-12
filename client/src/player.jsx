@@ -22,6 +22,7 @@ export function PlayerProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [lastHeartbeat, setLastHeartbeat] = useState(null);
+  const [socket, setSocket] = useState(null); // exposed so game pages can subscribe
   const socketRef = useRef(null);
 
   // Restore identity from localStorage on first load.
@@ -46,6 +47,7 @@ export function PlayerProvider({ children }) {
     if (!player) return;
     const socket = io(); // same origin, proxied to the server by Vite
     socketRef.current = socket;
+    setSocket(socket);
     socket.on('connect', () => {
       setConnected(true);
       socket.emit('register', player.id);
@@ -56,6 +58,7 @@ export function PlayerProvider({ children }) {
     return () => {
       socket.disconnect();
       socketRef.current = null;
+      setSocket(null);
     };
   }, [player?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -78,6 +81,7 @@ export function PlayerProvider({ children }) {
     loading,
     connected,
     lastHeartbeat,
+    socket,
     join,
     claim,
   };

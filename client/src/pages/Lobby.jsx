@@ -34,7 +34,7 @@ const GAMES = [
     icon: '📈',
     title: 'Crash',
     desc: 'Cash out before the multiplier explodes.',
-    status: 'Coming soon',
+    status: 'Playable',
   },
 ];
 

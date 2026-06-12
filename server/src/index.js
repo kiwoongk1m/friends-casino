@@ -8,6 +8,7 @@ import {
   getTransactions,
 } from './db.js';
 import { spin } from './slots.js';
+import { createCrashGame } from './crash.js';
 
 // Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
 // client, and picking it up here would make Express collide with Vite.
@@ -49,6 +50,7 @@ function sendError(res, err) {
   if (err.code === 'NOT_FOUND') return res.status(404).json({ error: 'Player not found' });
   if (err.code === 'INSUFFICIENT_FUNDS')
     return res.status(400).json({ error: 'Not enough tokens' });
+  if (err.expose) return res.status(400).json({ error: err.message }); // game-rule rejections
   console.error(err);
   return res.status(500).json({ error: 'Internal error' });
 }
@@ -130,6 +132,35 @@ app.post('/api/games/slots/spin', (req, res) => {
     }
     pushWallet(playerId, balance);
     res.json({ ...result, bet, balance });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ---------- crash ----------
+
+// Single global round loop shared by everyone; starts cycling immediately.
+const crashGame = createCrashGame(io, pushWallet);
+
+app.post('/api/games/crash/bet', (req, res) => {
+  const { playerId } = req.body ?? {};
+  const bet = Math.trunc(Number(req.body?.bet));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isFinite(bet) || bet < 1 || bet > 1000) {
+    return res.status(400).json({ error: 'bet must be between 1 and 1000' });
+  }
+  try {
+    res.json(crashGame.placeBet(playerId, bet));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/games/crash/cashout', (req, res) => {
+  const { playerId } = req.body ?? {};
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  try {
+    res.json(crashGame.cashOut(playerId));
   } catch (err) {
     sendError(res, err);
   }

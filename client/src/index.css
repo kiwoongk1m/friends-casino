@@ -326,6 +326,129 @@ input:focus {
   border-bottom: 1px solid var(--border);
 }
 
+/* ---------- crash ---------- */
+
+.crash {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.crash-history {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  font-size: 0.85rem;
+}
+
+.crash-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+.crash-chip-hi {
+  color: var(--green);
+}
+.crash-chip-lo {
+  color: var(--red);
+}
+
+.crash-display {
+  width: 100%;
+  max-width: 520px;
+  min-height: 180px;
+  background: var(--bg-card);
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+}
+
+.crash-phase {
+  font-size: 1rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.crash-mult {
+  font-size: 4rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.crash-countdown {
+  color: var(--accent);
+}
+.crash-busted {
+  color: var(--red);
+  animation: crash-shake 0.3s;
+}
+
+@keyframes crash-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+.crash-bet-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.crash-bet-form {
+  display: flex;
+  gap: 10px;
+}
+.crash-bet-form input {
+  width: 110px;
+  text-align: center;
+  font-size: 1.1rem;
+}
+
+.btn-cashout {
+  font-size: 1.3rem;
+  padding: 16px 40px;
+  background: var(--green);
+  color: #0d1117;
+}
+
+.crash-bets {
+  width: 100%;
+  max-width: 520px;
+}
+.crash-bets h3 {
+  margin-bottom: 8px;
+}
+.crash-bets table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.crash-bets td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.crash-bets td:nth-child(2) {
+  text-align: right;
+  white-space: nowrap;
+}
+.crash-bets td:last-child {
+  text-align: right;
+}
+
 /* ---------- placeholders ---------- */
 
 .placeholder {
