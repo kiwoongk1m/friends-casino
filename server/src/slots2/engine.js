@@ -1,0 +1,392 @@
+// Slots 2.0 "Midnight Vault" — pure, config-driven 3x5/20-line engine.
+//
+// playSpin(config, rng, stake) -> SpinResult. No I/O, no globals, no Date —
+// the injected rng is the only source of nondeterminism, so a stored
+// (seed, configVersion, stake) triple replays any spin exactly.
+//
+// All amounts are integer tokens, rounded down per the design doc:
+//   line win   = floor(stake * pay * wildMult * heat / paylineCount)
+//   scatter    = stake * pays[count]            (pays are integer x stake)
+//   coin value = floor(stake * halfUnits / 2)   (table is in 0.5x-stake units)
+//
+// RNG consumption order (fixed — determinism depends on it):
+//   1. five reel stops  2. wild multipliers (window order)
+//   3. free spins, spin by spin (stops, then wild mults)
+//   4. Pick-a-Prize (prize draws, shuffle, alarm-safe swaps)
+//   5. Hold & Win (initial coin values in cell order, then per-respin:
+//      coin/blank gate per open cell, value draw on a coin)
+//
+// Bonuses do not nest: free-spin reels carry no crates/coins, and crate/coin
+// triggers are only evaluated on the base spin.
+
+import { compileTable } from './rng.js';
+
+const REELS = 5;
+const ROWS = 3;
+const CELLS = REELS * ROWS;
+
+const compiled = new WeakMap();
+
+function compileStrips(strips, idOf) {
+  return strips.map((strip) =>
+    Uint8Array.from(strip, (name) => {
+      const id = idOf.get(name);
+      if (id === undefined) throw new Error(`unknown symbol on strip: ${name}`);
+      return id;
+    }),
+  );
+}
+
+function compile(config) {
+  let c = compiled.get(config);
+  if (c) return c;
+
+  const names = Object.keys(config.paytable); // paying symbols get the low ids
+  const idOf = new Map(names.map((n, i) => [n, i]));
+  const payingCount = names.length;
+  const addSymbol = (name) => {
+    if (name == null) return -1;
+    if (!idOf.has(name)) {
+      idOf.set(name, names.length);
+      names.push(name);
+    }
+    return idOf.get(name);
+  };
+  const wildId = addSymbol(config.wild?.symbol);
+  const scatId = addSymbol(config.scatter?.symbol);
+  const crateId = addSymbol(config.pick?.symbol);
+  const coinId = addSymbol(config.holdWin?.symbol);
+
+  // pay[symbolId * 6 + count] = line-bet multiplier
+  const pay = new Float64Array(names.length * 6);
+  for (const [sym, byCount] of Object.entries(config.paytable)) {
+    for (const [count, value] of Object.entries(byCount)) {
+      pay[idOf.get(sym) * 6 + Number(count)] = value;
+    }
+  }
+
+  // Paylines as flat window indexes (cell = reel * 3 + row).
+  const lines = config.paylines.map((rows) => rows.map((row, reel) => reel * ROWS + row));
+
+  const scatterPays = new Array(6).fill(0);
+  const scatterSpins = new Array(6).fill(0);
+  if (config.scatter) {
+    for (const [k, v] of Object.entries(config.scatter.pays ?? {})) scatterPays[k] = v;
+    for (const [k, v] of Object.entries(config.scatter.freeSpins ?? {})) scatterSpins[k] = v;
+  }
+
+  c = {
+    names,
+    payingCount,
+    wildId,
+    scatId,
+    crateId,
+    coinId,
+    pay,
+    lines,
+    lineDiv: config.paylines.length,
+    strips: compileStrips(config.strips, idOf),
+    wildMultTable: config.wild ? compileTable(config.wild.multipliers) : null,
+    scatterPays,
+    scatterSpins,
+    fs: config.freeSpins
+      ? {
+          strips: compileStrips(config.freeSpins.strips, idOf),
+          ladder: config.freeSpins.ladder,
+          spinsPerStep: config.freeSpins.spinsPerStep,
+          retriggerSpins: config.freeSpins.retriggerSpins,
+        }
+      : null,
+    pick: config.pick
+      ? {
+          ...config.pick,
+          prizeTable: compileTable(config.pick.prizeTable),
+          prizeBoxes:
+            config.pick.boxes - config.pick.alarms - config.pick.extraPicks - config.pick.doubleUps,
+        }
+      : null,
+    hw: config.holdWin
+      ? {
+          ...config.holdWin,
+          coinValues: compileTable(config.holdWin.coinValues),
+          respinGate: compileTable(config.holdWin.respinCoin),
+        }
+      : null,
+  };
+  if (c.pick && c.pick.alarms > c.pick.boxes - c.pick.alarmSafePicks) {
+    throw new Error('pick config: too many alarms to keep the first picks safe');
+  }
+  compiled.set(config, c);
+  return c;
+}
+
+/** Spin one window: per-reel stop, window = stop + next two (wrapping). */
+function spinCells(strips, rng) {
+  const cells = new Array(CELLS);
+  for (let r = 0; r < REELS; r++) {
+    const strip = strips[r];
+    const len = strip.length;
+    const stop = rng.int(len);
+    const base = r * ROWS;
+    cells[base] = strip[stop];
+    cells[base + 1] = strip[stop + 1 < len ? stop + 1 : stop + 1 - len];
+    cells[base + 2] = strip[stop + 2 < len ? stop + 2 : stop + 2 - len];
+  }
+  return cells;
+}
+
+/** Draw a multiplier for every wild in the window (window order). */
+function drawWildMults(c, cells, rng) {
+  let mults = null;
+  for (let i = 0; i < CELLS; i++) {
+    if (cells[i] === c.wildId) {
+      if (!mults) mults = new Array(CELLS).fill(1);
+      mults[i] = rng.pick(c.wildMultTable);
+    }
+  }
+  return mults;
+}
+
+/**
+ * Evaluate all paylines. Highest win per line only; wilds substitute for the
+ * anchor symbol (reel 1 never holds a wild in real configs, so the anchor
+ * pins the line's symbol) and their multipliers multiply together.
+ */
+function evalLines(c, cells, wildMults, stake, heat, out) {
+  let total = 0;
+  for (let li = 0; li < c.lines.length; li++) {
+    const line = c.lines[li];
+    const anchor = cells[line[0]];
+    if (anchor >= c.payingCount) continue;
+    let count = 1;
+    let mult = 1;
+    let best = 0; // pay * mult — maximizing this maximizes the token amount
+    let bestCount = 0;
+    let bestMult = 1;
+    for (let p = 1; p < REELS; p++) {
+      const v = cells[line[p]];
+      if (v === anchor) count++;
+      else if (v === c.wildId) {
+        count++;
+        mult *= wildMults[line[p]];
+      } else break;
+      if (count >= 3) {
+        const raw = c.pay[anchor * 6 + count] * mult;
+        if (raw > best) {
+          best = raw;
+          bestCount = count;
+          bestMult = mult;
+        }
+      }
+    }
+    if (best > 0) {
+      const amount = Math.floor((stake * best * heat) / c.lineDiv);
+      if (amount > 0) {
+        out.push({
+          line: li,
+          symbol: c.names[anchor],
+          count: bestCount,
+          multiplier: bestMult,
+          amount,
+        });
+        total += amount;
+      }
+    }
+  }
+  return total;
+}
+
+function windowNames(c, cells) {
+  const win = new Array(REELS);
+  for (let r = 0; r < REELS; r++) {
+    const base = r * ROWS;
+    win[r] = [c.names[cells[base]], c.names[cells[base + 1]], c.names[cells[base + 2]]];
+  }
+  return win;
+}
+
+const countOf = (cells, id) => {
+  let n = 0;
+  for (let i = 0; i < CELLS; i++) if (cells[i] === id) n++;
+  return n;
+};
+
+/** "Heat Level" free spins: resolved eagerly, spin by spin. */
+function playFreeSpins(c, rng, stake, spinsAwarded) {
+  const { ladder, spinsPerStep, retriggerSpins } = c.fs;
+  const spins = [];
+  let totalSpins = spinsAwarded;
+  let total = 0;
+  for (let i = 0; i < totalSpins; i++) {
+    const heat = ladder[Math.min(Math.floor(i / spinsPerStep), ladder.length - 1)];
+    const cells = spinCells(c.fs.strips, rng);
+    const wildMults = drawWildMults(c, cells, rng);
+    const lineWins = [];
+    const linesTotal = evalLines(c, cells, wildMults, stake, heat, lineWins);
+    const scatterCount = Math.min(countOf(cells, c.scatId), 5);
+    const scatterPay = scatterCount >= 3 ? stake * c.scatterPays[scatterCount] : 0;
+    const retrigger = scatterCount >= 3;
+    if (retrigger) totalSpins += retriggerSpins;
+    const amount = linesTotal + scatterPay;
+    total += amount;
+    spins.push({
+      window: windowNames(c, cells),
+      heat,
+      lineWins,
+      linesTotal,
+      scatterCount,
+      scatterPay,
+      retrigger,
+      amount,
+    });
+  }
+  return { spinsAwarded, totalSpins, spins, total };
+}
+
+const ALARM = 'ALARM';
+const EXTRA_PICK = 'EXTRA_PICK';
+const DOUBLE = 'DOUBLE';
+
+/**
+ * "Vault Crack" Pick-a-Prize. The full box layout is shuffled up front with
+ * alarms forced out of the first `alarmSafePicks` reveals; contents map to
+ * reveal order, so which box the player taps is cosmetic and EV is
+ * pick-order-independent.
+ */
+function playPick(c, rng, stake) {
+  const p = c.pick;
+  const contents = [];
+  for (let i = 0; i < p.alarms; i++) contents.push(ALARM);
+  for (let i = 0; i < p.extraPicks; i++) contents.push(EXTRA_PICK);
+  for (let i = 0; i < p.doubleUps; i++) contents.push(DOUBLE);
+  for (let i = 0; i < p.prizeBoxes; i++) contents.push(rng.pick(p.prizeTable));
+  rng.shuffle(contents);
+  // Alarm-safe opening: bump any alarm out of the first picks.
+  for (let i = 0; i < p.alarmSafePicks; i++) {
+    while (contents[i] === ALARM) {
+      const j = p.alarmSafePicks + rng.int(p.boxes - p.alarmSafePicks);
+      if (contents[j] !== ALARM) {
+        contents[i] = contents[j];
+        contents[j] = ALARM;
+      }
+    }
+  }
+
+  const reveals = [];
+  let picks = p.startPicks;
+  let prizeSum = 0;
+  let multiplier = 1;
+  let alarmHit = false;
+  for (let i = 0; i < contents.length && picks > 0; i++) {
+    const item = contents[i];
+    picks--;
+    if (item === ALARM) {
+      alarmHit = true;
+      reveals.push({ content: ALARM });
+      break;
+    }
+    if (item === EXTRA_PICK) picks++;
+    else if (item === DOUBLE) multiplier *= 2;
+    else prizeSum += item;
+    reveals.push(typeof item === 'number' ? { content: 'PRIZE', mult: item } : { content: item });
+  }
+  const total = stake * prizeSum * multiplier;
+  return { reveals, prizeSum, multiplier, alarmHit, total };
+}
+
+/** "Lockdown" Hold & Win: 3 respins, counter resets on any new coin. */
+function playHoldWin(c, rng, stake, cells) {
+  const hw = c.hw;
+  const grid = new Array(CELLS).fill(null);
+  let coins = 0;
+  for (let i = 0; i < CELLS; i++) {
+    if (cells[i] === c.coinId) {
+      grid[i] = rng.pick(hw.coinValues);
+      coins++;
+    }
+  }
+  const respinLog = [];
+  let respins = hw.respins;
+  while (respins > 0 && coins < CELLS) {
+    let landed = 0;
+    for (let i = 0; i < CELLS; i++) {
+      if (grid[i] === null && rng.pick(hw.respinGate) === 1) {
+        grid[i] = rng.pick(hw.coinValues);
+        coins++;
+        landed++;
+      }
+    }
+    respins = landed > 0 ? hw.respins : respins - 1;
+    respinLog.push({ landed, respinsLeft: respins });
+  }
+  const filled = coins === CELLS;
+  const coinList = [];
+  let total = 0;
+  for (let i = 0; i < CELLS; i++) {
+    if (grid[i] !== null) {
+      const amount = Math.floor((stake * grid[i].h) / 2);
+      coinList.push({ cell: i, label: grid[i].label, amount });
+      total += amount;
+    }
+  }
+  const grand = filled ? stake * hw.grand : 0;
+  total += grand;
+  return { coins: coinList, respins: respinLog, filled, grand, total };
+}
+
+/**
+ * Play one full spin, with any triggered features fully resolved.
+ * Returns a SpinResult; `totalPayout` is the sum of every component.
+ */
+export function playSpin(config, rng, stake) {
+  if (!Number.isInteger(stake) || stake <= 0) {
+    throw new Error(`playSpin: stake must be a positive integer (got ${stake})`);
+  }
+  const c = compile(config);
+
+  const cells = spinCells(c.strips, rng);
+  const wildMults = drawWildMults(c, cells, rng);
+  const lineWins = [];
+  const linesTotal = evalLines(c, cells, wildMults, stake, 1, lineWins);
+
+  const scatterCount = Math.min(countOf(cells, c.scatId), 5);
+  const scatterPay = scatterCount >= 3 ? stake * c.scatterPays[scatterCount] : 0;
+
+  const result = {
+    configVersion: config.configVersion,
+    stake,
+    window: windowNames(c, cells),
+    lineWins,
+    linesTotal,
+    scatterCount,
+    scatterPay,
+    totalPayout: linesTotal + scatterPay,
+  };
+
+  if (c.fs && scatterCount >= 3 && c.scatterSpins[scatterCount] > 0) {
+    result.freeSpins = playFreeSpins(c, rng, stake, c.scatterSpins[scatterCount]);
+    result.totalPayout += result.freeSpins.total;
+  }
+
+  if (c.pick) {
+    let onAll = true;
+    for (const reel of c.pick.triggerReels) {
+      const base = reel * ROWS;
+      if (cells[base] !== c.crateId && cells[base + 1] !== c.crateId && cells[base + 2] !== c.crateId) {
+        onAll = false;
+        break;
+      }
+    }
+    if (onAll) {
+      result.pick = playPick(c, rng, stake);
+      result.totalPayout += result.pick.total;
+    }
+  }
+
+  if (c.hw && countOf(cells, c.coinId) >= c.hw.minTrigger) {
+    result.holdWin = playHoldWin(c, rng, stake, cells);
+    result.totalPayout += result.holdWin.total;
+  }
+
+  return result;
+}
