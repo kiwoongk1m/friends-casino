@@ -10,6 +10,7 @@ import {
 import { spin } from './slots.js';
 import { dropBall } from './plinko.js';
 import { createCrashGame } from './crash.js';
+import { createPokerTable } from './poker.js';
 import * as blackjack from './blackjack.js';
 
 // Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
@@ -226,6 +227,51 @@ app.post('/api/games/crash/cashout', (req, res) => {
   if (!playerId) return res.status(400).json({ error: 'playerId is required' });
   try {
     res.json(crashGame.cashOut(playerId));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// ---------- poker ----------
+
+// Single global 6-max table; hands deal automatically while ≥2 players have
+// chips. Wallet is touched only at sit (debit buy-in) / stand-up (credit stack).
+const poker = createPokerTable(io, pushWallet);
+
+app.post('/api/games/poker/sit', (req, res) => {
+  const { playerId } = req.body ?? {};
+  const buyIn = Math.trunc(Number(req.body?.buyIn));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isFinite(buyIn) || buyIn < 200 || buyIn > 1000) {
+    return res.status(400).json({ error: 'buy-in must be between 200 and 1000' });
+  }
+  try {
+    res.json(poker.sit(playerId, buyIn));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/games/poker/leave', (req, res) => {
+  const { playerId } = req.body ?? {};
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  try {
+    res.json(poker.leave(playerId));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+const POKER_ACTIONS = ['fold', 'check', 'call', 'bet', 'raise', 'allin'];
+
+app.post('/api/games/poker/action', (req, res) => {
+  const { playerId, action, amount } = req.body ?? {};
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!POKER_ACTIONS.includes(action)) {
+    return res.status(400).json({ error: `action must be one of ${POKER_ACTIONS.join(', ')}` });
+  }
+  try {
+    res.json(poker.act(playerId, action, amount) ?? { ok: true });
   } catch (err) {
     sendError(res, err);
   }

@@ -53,4 +53,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ playerId }),
     }),
+  pokerSit: (playerId, buyIn) =>
+    request('/api/games/poker/sit', {
+      method: 'POST',
+      body: JSON.stringify({ playerId, buyIn }),
+    }),
+  pokerLeave: (playerId) =>
+    request('/api/games/poker/leave', {
+      method: 'POST',
+      body: JSON.stringify({ playerId }),
+    }),
+  pokerAction: (playerId, action, amount = null) =>
+    request('/api/games/poker/action', {
+      method: 'POST',
+      body: JSON.stringify({ playerId, action, amount }),
+    }),
 };

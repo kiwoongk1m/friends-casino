@@ -19,8 +19,8 @@ const GAMES = [
     path: '/poker',
     icon: '♠️',
     title: "Texas Hold'em",
-    desc: 'Multiplayer poker with your friends.',
-    status: 'Coming soon',
+    desc: 'Multiplayer 6-max table. Blinds 5/10, side pots and all.',
+    status: 'Playable',
   },
   {
     path: '/plinko',

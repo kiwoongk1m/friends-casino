@@ -9,6 +9,10 @@
   },
   "dependencies": {
     "express": "^4.21.2",
+    "pokersolver": "^2.1.4",
     "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
   }
 }
