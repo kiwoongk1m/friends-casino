@@ -4,8 +4,8 @@ import { getPlayer, applyTransaction } from './db.js';
 // Heads-up blackjack vs the dealer. Lean ruleset:
 //   - fresh single 52-card deck per hand, crypto-shuffled
 //   - hit / stand / double down (first two cards only, one card then auto-stand)
-//   - split a matching-rank pair into separate hands; resplit up to 4 hands,
-//     double-after-split allowed, split aces get exactly one card each
+//   - split a matching-rank pair into separate hands (aces included), each
+//     played out normally; resplit up to 4 hands, double-after-split allowed
 //   - dealer stands on ALL 17s (including soft 17)
 //   - blackjack (ace + ten on the first two cards) pays 3:2, floored to ints;
 //     a 21 made after a split is an ordinary 21 (pays 1:1)
@@ -64,7 +64,7 @@ const stakeOf = (hand) => hand.bet * (hand.doubled ? 2 : 1);
 const sessions = new Map();
 
 function newHand(cards, bet) {
-  return { cards, bet, doubled: false, done: false, splitAce: false, result: null, payout: 0 };
+  return { cards, bet, doubled: false, done: false, result: null, payout: 0 };
 }
 
 /** What the client is allowed to see. Hole card stays hidden until 'done'. */
@@ -89,7 +89,7 @@ function view(session, balance) {
   if (phase === 'player') {
     const cur = session.hands[session.active];
     base.canHit = true; // the active hand is always still playable
-    base.canDouble = cur.cards.length === 2 && !cur.doubled && !cur.splitAce;
+    base.canDouble = cur.cards.length === 2 && !cur.doubled;
     base.canSplit =
       cur.cards.length === 2 &&
       cur.cards[0].rank === cur.cards[1].rank &&
@@ -233,7 +233,7 @@ export function stand(playerId) {
 export function double(playerId) {
   const session = activeSession(playerId);
   const h = session.hands[session.active];
-  if (h.cards.length !== 2 || h.doubled || h.splitAce) {
+  if (h.cards.length !== 2 || h.doubled) {
     throw gameError('NO_DOUBLE', 'Double down is only allowed on your first two cards');
   }
   // Debit the extra stake first — throws on overdraft, hand stays live.
@@ -256,22 +256,15 @@ export function split(playerId) {
   // Each split costs another bet — throws on overdraft, hand stays live.
   applyTransaction(playerId, -h.bet, 'bet', 'blackjack');
 
-  const isAce = h.cards[0].rank === 'A';
   const moved = h.cards.pop(); // the matched card starts the new hand
   h.cards.push(session.deck.pop()); // current hand draws its second card
   const nh = newHand([moved, session.deck.pop()], h.bet); // new hand draws too
   session.hands.splice(session.active + 1, 0, nh);
 
-  if (isAce) {
-    // Split aces get exactly one card each, then stand.
-    h.splitAce = true;
-    nh.splitAce = true;
-    h.done = true;
-    nh.done = true;
-  } else {
-    if (handValue(h.cards).total >= 21) h.done = true; // auto-stand on 21
-    if (handValue(nh.cards).total >= 21) nh.done = true;
-  }
+  // Each hand (aces included) is played out normally; only a hand already at
+  // 21 auto-stands so you don't waste a turn on it.
+  if (handValue(h.cards).total >= 21) h.done = true;
+  if (handValue(nh.cards).total >= 21) nh.done = true;
 
   if (h.done) return advance(playerId, session);
   return view(session, getPlayer(playerId).balance);
