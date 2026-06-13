@@ -1073,64 +1073,38 @@ input:focus {
 }
 
 .plinko-board {
-  position: relative;
+  width: 100%;
+  max-width: 480px;
   background:
     radial-gradient(80% 60% at 50% 0, rgba(124, 147, 255, 0.08), transparent 60%),
     linear-gradient(180deg, var(--bg-elev-2), var(--bg-elev-1));
   border: 1px solid var(--border-gold);
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
-  border-bottom: none;
+  border-radius: var(--r-lg);
   overflow: hidden;
-  max-width: 100%;
   box-shadow: var(--sh-3) inset, var(--sh-2);
 }
 
-.plinko-peg {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  margin-left: -4px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #fff, var(--gold-deep));
-  opacity: 0.55;
-  box-shadow: 0 0 4px rgba(233, 200, 115, 0.4);
+.plinko-canvas {
+  display: block;
+  width: 100%;
 }
 
-.plinko-ball {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  margin-left: -9px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #ffd27a, var(--gold-deep));
-  box-shadow: 0 0 14px var(--gold-glow), 0 2px 4px rgba(0, 0, 0, 0.5);
-  transition: top 0.1s ease-in, left 0.1s ease-out;
-  z-index: 2;
-}
-
-.plinko-slots {
+.plinko-feed {
   display: flex;
-  margin-top: -16px;
-  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  max-width: 480px;
 }
 
-.plinko-slot {
-  flex: 1;
-  padding: 9px 0;
-  font-size: 0.72rem;
-  font-weight: 800;
+.plinko-feed-chip {
+  font-size: 0.8rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
   background: var(--bg-elev-2);
   border: 1px solid var(--border-soft);
-  border-radius: 0 0 6px 6px;
-  transition: transform var(--t-med), background var(--t-med), box-shadow var(--t-med);
-}
-
-.plinko-slot-hit {
-  background: var(--bg-elev-3);
-  outline: 2px solid currentColor;
-  box-shadow: 0 0 16px currentColor;
-  transform: translateY(3px);
 }
 
 /* ---------- blackjack ---------- */
