@@ -1,9 +1,33 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { usePlayer } from '../player.jsx';
 
 const QUICK_BETS = [10, 25, 50, 100, 250];
 const RED_SUITS = new Set(['♥', '♦']);
+const REVEAL_MS = 650; // delay between each dealer card during the draw-out
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Blackjack value of a partial hand, so the dealer total can tick up card by
+// card during the reveal (the server only sends the final total).
+function handValue(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const c of cards) {
+    if (c.rank === 'A') {
+      aces++;
+      total += 11;
+    } else if (c.rank === 'K' || c.rank === 'Q' || c.rank === 'J' || c.rank === '10') {
+      total += 10;
+    } else {
+      total += Number(c.rank);
+    }
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces--;
+  }
+  return { total, soft: aces > 0 };
+}
 
 function Card({ card }) {
   return (
@@ -74,16 +98,41 @@ export default function Blackjack() {
   const { player, balance, setBalance } = usePlayer();
   const [betInput, setBetInput] = useState('25');
   const [hand, setHand] = useState(null); // server view of the current hand
+  const [revealCount, setRevealCount] = useState(null); // dealer cards shown while drawing
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const runId = useRef(0);
 
-  async function run(fn) {
+  // Invalidate any in-flight reveal loop on unmount.
+  useEffect(() => () => void (runId.current += 1), []);
+
+  async function act(fn) {
     setBusy(true);
     setError('');
+    // How many dealer cards were already face-up before this action.
+    const prevUp = hand && hand.phase === 'player' ? hand.dealer.cards.length : 0;
     try {
       const res = await fn();
-      setHand(res);
       setBalance(res.balance);
+      const full = res.dealer?.cards.length ?? 0;
+      if (res.phase === 'done' && full > prevUp) {
+        // Deal the dealer's remaining cards out one at a time.
+        const id = ++runId.current;
+        setHand(res);
+        setRevealCount(prevUp);
+        for (let n = prevUp + 1; n <= full; n++) {
+          await sleep(REVEAL_MS);
+          if (runId.current !== id) return;
+          setRevealCount(n);
+        }
+        await sleep(REVEAL_MS);
+        if (runId.current !== id) return;
+        setRevealCount(null); // reveal finished → show the result
+      } else {
+        runId.current += 1;
+        setHand(res);
+        setRevealCount(null);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -97,13 +146,24 @@ export default function Blackjack() {
       setError('Enter a bet of at least 1');
       return;
     }
-    run(() => api.blackjackDeal(player.id, bet));
+    act(() => api.blackjackDeal(player.id, bet));
   }
 
-  const inHand = hand && hand.phase === 'player';
-  const done = hand && hand.phase === 'done';
+  const animating = revealCount !== null;
+  const inHand = hand && hand.phase === 'player' && !animating;
+  const done = hand && hand.phase === 'done' && !animating;
   const canDouble =
     inHand && hand.canDouble && balance !== null && balance >= hand.bet;
+
+  // The dealer hand as it should render right now: the hidden up-card during
+  // the player's turn, a growing slice while drawing out, the full hand at rest.
+  let dealerHand = hand?.dealer;
+  let dealerHideHole = hand?.dealer?.hidden;
+  if (hand && animating) {
+    const shown = hand.dealer.cards.slice(0, revealCount);
+    dealerHand = { cards: shown, ...handValue(shown) };
+    dealerHideHole = false;
+  }
 
   return (
     <div className="blackjack">
@@ -112,7 +172,7 @@ export default function Blackjack() {
       <div className="bj-table">
         {hand ? (
           <>
-            <Hand label="Dealer" hand={hand.dealer} hideHole={hand.dealer.hidden} />
+            <Hand label="Dealer" hand={dealerHand} hideHole={dealerHideHole} />
             <Hand label="You" hand={hand.player} />
           </>
         ) : (
@@ -122,6 +182,7 @@ export default function Blackjack() {
 
       <div className="result-line">
         {error && <span className="text-lose">{error}</span>}
+        {!error && animating && <span className="muted">Dealer draws…</span>}
         {!error && done && <ResultBanner hand={hand} />}
         {!error && inHand && (
           <span className="muted">
@@ -135,21 +196,21 @@ export default function Blackjack() {
         <div className="bj-actions">
           <button
             className="btn"
-            onClick={() => run(() => api.blackjackAction('hit', player.id))}
+            onClick={() => act(() => api.blackjackAction('hit', player.id))}
             disabled={busy || !hand.canHit}
           >
             Hit
           </button>
           <button
             className="btn"
-            onClick={() => run(() => api.blackjackAction('stand', player.id))}
+            onClick={() => act(() => api.blackjackAction('stand', player.id))}
             disabled={busy}
           >
             Stand
           </button>
           <button
             className="btn"
-            onClick={() => run(() => api.blackjackAction('double', player.id))}
+            onClick={() => act(() => api.blackjackAction('double', player.id))}
             disabled={busy || !canDouble}
             title={
               hand.canDouble
