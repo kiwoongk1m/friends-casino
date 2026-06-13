@@ -530,10 +530,13 @@ invites hoarding:
 5. **Slots volatility selector & Plinko risk selector** (§3.2, §4.3): configs exist /
    are cheap; a player-facing volatility choice is a free extra decision. Out of scope for
    v1, flagged as a high-value-low-cost future add.
-6. **Bet bounds review.** Single-player bet caps are 1–1,000 (slots total stake capped at
-   500 in its own design). Confirm these caps still feel right against a 1,000 starting
-   wallet once daily bonuses land — a 1,000-token bet is "all-in on one spin," which is fine
-   as a ceiling but should be a deliberate one.
+6. **Bet bounds review.** *Resolved:* single-player bet caps are now unified at a shared
+   **`MAX_BET = 500`** ceiling across slots, blackjack, plinko, and crash (previously
+   plinko/crash allowed 1,000). 500 = half a starting wallet — a deliberate ceiling that
+   keeps a single bet from vaporizing a whole bankroll. Slots keeps its higher floor
+   (`SLOTS_MIN_BET = 20`, stake split across 20 lines); poker is a buy-in (200–1,000), not
+   a per-bet, and keeps its own bounds. Revisit the 500 figure once daily bonuses land and
+   median balances are known.
 7. **Multiple poker tables.** Single global table is correct for now; revisit only if the
    group outgrows 6 seats regularly. Waitlist (item 2) is the cheaper first step.
 8. **House-edge uniformity audit.** Slots 96.0%, Plinko 96.1%, Crash 96.0% are aligned;

@@ -187,7 +187,7 @@ export default function Crash() {
             <input
               type="number"
               min="1"
-              max="1000"
+              max="500"
               value={betInput}
               onChange={(e) => setBetInput(e.target.value)}
               disabled={busy || game.phase !== 'betting' || !!myBet}
