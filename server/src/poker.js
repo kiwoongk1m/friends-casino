@@ -708,6 +708,14 @@ export function createPokerTable(io, pushWallet) {
       broadcast();
       maybeStartHand();
     }
+    // Re-send hole cards in case this is a mid-hand reconnect. Socket.IO's
+    // auto-reconnect re-emits `register` but not `poker:subscribe`, so without
+    // this the player would lose sight of their own cards for the rest of the
+    // hand. Emit to the room so any of the player's sockets receives it.
+    const entry = hand && hand.byId.get(playerId);
+    if (entry && !entry.folded) {
+      io.to(`player:${playerId}`).emit('poker:hole', { handId: hand.id, cards: entry.hole });
+    }
   }
 
   io.on('connection', (socket) => {
