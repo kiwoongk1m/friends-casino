@@ -2,8 +2,17 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { usePlayer } from './player.jsx';
 
+// "in 7h" / "in 45m" until the next daily bonus.
+function untilLabel(iso) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return 'now';
+  const hours = Math.floor(ms / 3_600_000);
+  if (hours >= 1) return `in ${hours}h`;
+  return `in ${Math.max(1, Math.round(ms / 60_000))}m`;
+}
+
 function WalletBadge() {
-  const { balance, claim, connected } = usePlayer();
+  const { balance, claim, claimDaily, daily, connected } = usePlayer();
   const [claiming, setClaiming] = useState(false);
   const [error, setError] = useState('');
 
@@ -20,6 +29,22 @@ function WalletBadge() {
     }
   }
 
+  async function onDaily() {
+    setClaiming(true);
+    setError('');
+    try {
+      await claimDaily();
+    } catch (err) {
+      setError(err.message);
+      setTimeout(() => setError(''), 3000);
+    } finally {
+      setClaiming(false);
+    }
+  }
+
+  const dailyReady = daily?.available;
+  const streak = daily?.streakDays ?? 0;
+
   return (
     <div className="wallet">
       <span
@@ -29,6 +54,22 @@ function WalletBadge() {
       <span className="wallet-balance">
         {balance === null ? '…' : balance.toLocaleString()} 🪙
       </span>
+      {daily && (
+        <button
+          className="btn btn-small btn-daily"
+          onClick={onDaily}
+          disabled={claiming || !dailyReady}
+          title={
+            dailyReady
+              ? `Daily bonus: +${daily.amount}${streak > 0 ? ` · ${streak}-day streak` : ''}`
+              : `Next daily ${untilLabel(daily.nextAvailableAt)}`
+          }
+        >
+          {dailyReady
+            ? `Daily +${daily.amount}${streak > 1 ? ` 🔥${streak}` : ''}`
+            : `Daily ${untilLabel(daily.nextAvailableAt)}`}
+        </button>
+      )}
       <button className="btn btn-small" onClick={onClaim} disabled={claiming}>
         Free tokens
       </button>

@@ -28,8 +28,9 @@ server/   Express API + Socket.IO (src/index.js), DB layer (src/db.js), game log
 ## API
 
 - `POST /api/players` `{name}` — create player (1,000 starting tokens)
-- `GET /api/players/:id` — get player + balance
+- `GET /api/players/:id` — get player + balance + `daily` bonus status (`{available, amount, streakDays, nextAvailableAt}`)
 - `POST /api/players/:id/claim` — free 1,000 tokens (only when balance < 100)
+- `POST /api/players/:id/daily` — daily bonus: 250 base + a consecutive-day streak (+50/day, capped at +250 → up to 500/day), claimable once per 24h regardless of balance. 400 with `nextAvailableAt` if still on cooldown
 - `POST /api/players/:id/transactions` `{amount, type, game}` — generic debit/credit
 - `GET /api/players/:id/transactions` — recent ledger entries
 - `POST /api/games/slots/spin` `{playerId, bet}` — one Midnight Vault spin (bet 20–500); the response is a versioned SpinResult (`engine: "slots2/medium-1"`) with `window`, `lineWins`, `wilds`, scatter pays, fully-resolved `freeSpins` / `holdWin` bonuses, `totalPayout`, and the new `balance`. If the **Pick-a-Prize** bonus triggers, `pick` comes back as `{pending: true, boxes}` instead — the award is deferred to an interactive session (below) and is **not** in this `totalPayout`

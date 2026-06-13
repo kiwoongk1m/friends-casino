@@ -8,6 +8,8 @@ import {
   applyTransaction,
   getTransactions,
   recordSpin,
+  getDailyStatus,
+  claimDailyBonus,
 } from './db.js';
 import { playSpin, compileConfig } from './slots2/engine.js';
 import { createRng } from './slots2/rng.js';
@@ -59,16 +61,21 @@ function sendError(res, err) {
 
 // ---------- player / wallet API ----------
 
+// Attach daily-bonus status so the client can render the badge in one round-trip.
+function withDaily(player) {
+  return { ...player, daily: getDailyStatus(player.id) };
+}
+
 app.post('/api/players', (req, res) => {
   const name = String(req.body?.name ?? '').trim().slice(0, 30);
   if (!name) return res.status(400).json({ error: 'Name is required' });
-  res.status(201).json(createPlayer(name));
+  res.status(201).json(withDaily(createPlayer(name)));
 });
 
 app.get('/api/players/:id', (req, res) => {
   const player = getPlayer(req.params.id);
   if (!player) return res.status(404).json({ error: 'Player not found' });
-  res.json(player);
+  res.json(withDaily(player));
 });
 
 app.get('/api/players/:id/transactions', (req, res) => {
@@ -103,6 +110,25 @@ app.post('/api/players/:id/claim', (req, res) => {
     pushWallet(player.id, balance);
     res.json({ balance, claimed: CLAIM_AMOUNT });
   } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Daily bonus: unconditional once-per-24h top-up with a consecutive-day streak
+// (250 base, +50/day up to +250). Distinct from the balance-gated claim above.
+app.post('/api/players/:id/daily', (req, res) => {
+  const player = getPlayer(req.params.id);
+  if (!player) return res.status(404).json({ error: 'Player not found' });
+  try {
+    const result = claimDailyBonus(req.params.id);
+    pushWallet(req.params.id, result.balance);
+    res.json(result);
+  } catch (err) {
+    if (err.code === 'DAILY_COOLDOWN') {
+      return res
+        .status(400)
+        .json({ error: err.message, nextAvailableAt: err.nextAvailableAt });
+    }
     sendError(res, err);
   }
 });

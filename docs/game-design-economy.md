@@ -413,8 +413,8 @@ accept mild long-run inflation as the cost of always-playable.
 | Faucet | Amount | Cooldown / gate | Purpose |
 |---|---|---|---|
 | **Low-balance claim** *(shipped)* | 1,000 | balance < 100, no cooldown | Hard safety net — never locked out |
-| **Daily bonus** *(build)* | 250 | once / 24h, any balance | Retention hook; reason to come back daily |
-| **Login streak bonus** *(build, optional)* | +50 per consecutive day, cap +250 (so day 5+ = 500/day) | resets on a missed day | Commitment device; rewards regulars |
+| **Daily bonus** *(shipped)* | 250 | once / 24h, any balance | Retention hook; reason to come back daily |
+| **Login streak bonus** *(shipped)* | +50 per consecutive day, cap +250 (schedule: 250, 300, 350, 400, 450, then 500/day from day 6) | resets if a full day is missed (no claim within 48h of the last) | Commitment device; rewards regulars |
 
 **Why these numbers:**
 

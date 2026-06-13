@@ -17,6 +17,7 @@ export const api = {
     request('/api/players', { method: 'POST', body: JSON.stringify({ name }) }),
   getPlayer: (id) => request(`/api/players/${id}`),
   claim: (id) => request(`/api/players/${id}/claim`, { method: 'POST' }),
+  claimDaily: (id) => request(`/api/players/${id}/daily`, { method: 'POST' }),
   transact: (id, payload) =>
     request(`/api/players/${id}/transactions`, {
       method: 'POST',

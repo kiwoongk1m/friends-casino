@@ -181,6 +181,15 @@ h1 {
   background: var(--gold);
   color: #1a1a1a;
 }
+/* Daily bonus: green accent when ready, muted when on cooldown. */
+.btn-daily:not(:disabled) {
+  background: #1f7a3d;
+  border-color: #2e9e52;
+  color: #eafff0;
+}
+.btn-daily:disabled {
+  opacity: 0.5;
+}
 
 input {
   background: var(--bg-card);

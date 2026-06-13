@@ -19,6 +19,7 @@ const STORAGE_KEY = 'casino:playerId';
 export function PlayerProvider({ children }) {
   const [player, setPlayer] = useState(null); // { id, name }
   const [balance, setBalance] = useState(null);
+  const [daily, setDaily] = useState(null); // { available, amount, streakDays, nextAvailableAt }
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [socket, setSocket] = useState(null); // exposed so game pages can subscribe
@@ -36,6 +37,7 @@ export function PlayerProvider({ children }) {
       .then((p) => {
         setPlayer({ id: p.id, name: p.name });
         setBalance(p.balance);
+        setDaily(p.daily ?? null);
       })
       .catch(() => localStorage.removeItem(STORAGE_KEY))
       .finally(() => setLoading(false));
@@ -65,6 +67,7 @@ export function PlayerProvider({ children }) {
     localStorage.setItem(STORAGE_KEY, p.id);
     setPlayer({ id: p.id, name: p.name });
     setBalance(p.balance);
+    setDaily(p.daily ?? null);
   }
 
   async function claim() {
@@ -72,15 +75,29 @@ export function PlayerProvider({ children }) {
     setBalance(balance);
   }
 
+  async function claimDaily() {
+    const res = await api.claimDaily(player.id);
+    setBalance(res.balance);
+    setDaily({
+      available: false,
+      amount: res.claimed,
+      streakDays: res.streakDays,
+      nextAvailableAt: res.nextAvailableAt,
+    });
+    return res;
+  }
+
   const value = {
     player,
     balance,
     setBalance,
+    daily,
     loading,
     connected,
     socket,
     join,
     claim,
+    claimDaily,
   };
 
   return (
