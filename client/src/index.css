@@ -1501,3 +1501,18 @@ input:focus {
     margin: 44px 0 24px;
   }
 }
+
+/* ---------- accessibility: reduced motion ---------- */
+/* Honor the OS "reduce motion" setting: quiet the looping/pulsing animations
+   (live dot, crash multiplier shake, cashout pulse, win-cell glow, alarm flash)
+   and near-instant transitions, while keeping the UI fully functional. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
