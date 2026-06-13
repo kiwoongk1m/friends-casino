@@ -328,6 +328,7 @@ export function createPokerTable(io, pushWallet) {
         eligible.push(i);
     }
     if (eligible.length < 2) return;
+    lastResult = null; // clear the previous hand's banner now the new hand begins
 
     // Rotate the button to the next dealt-in seat.
     for (let i = 1; i <= SEATS; i++) {
