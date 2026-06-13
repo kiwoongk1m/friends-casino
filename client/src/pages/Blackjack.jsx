@@ -81,8 +81,12 @@ function DealerHand({ dealer, phase, revealCount, dealSeq }) {
   } else if (animating && revealCount < 2) {
     label = `${handValue(cards.slice(0, 1)).total} + ?`; // hole not flipped yet
   } else {
-    const v = handValue(animating ? cards.slice(0, revealCount) : cards);
-    label = `${v.soft && v.total <= 21 ? 'soft ' : ''}${v.total}`;
+    const shown = animating ? cards.slice(0, revealCount) : cards;
+    const v = handValue(shown);
+    label =
+      shown.length === 2 && v.total === 21
+        ? 'Blackjack!'
+        : `${v.soft && v.total <= 21 ? 'soft ' : ''}${v.total}`;
   }
 
   return (
@@ -102,8 +106,10 @@ function DealerHand({ dealer, phase, revealCount, dealSeq }) {
 }
 
 // One of the player's (possibly several) hands.
-function PlayerHand({ hand, label, showResult }) {
+function PlayerHand({ hand, label, showResult, isOnlyHand }) {
   const stake = hand.bet * (hand.doubled ? 2 : 1);
+  // A natural blackjack is a two-card 21 on an unsplit hand.
+  const blackjack = isOnlyHand && hand.cards.length === 2 && hand.total === 21;
   const cls = ['bj-hand'];
   if (hand.active) cls.push('bj-hand-active');
   if (showResult && hand.result) {
@@ -114,9 +120,9 @@ function PlayerHand({ hand, label, showResult }) {
       <div className="bj-hand-label">
         {label}
         <span className="bj-total">
-          {hand.soft && hand.total <= 21 ? 'soft ' : ''}
-          {hand.total}
-          {hand.total > 21 ? ' bust' : ''}
+          {blackjack
+            ? 'Blackjack!'
+            : `${hand.soft && hand.total <= 21 ? 'soft ' : ''}${hand.total}${hand.total > 21 ? ' bust' : ''}`}
         </span>
         {hand.doubled && <span className="bj-hand-bet">doubled · {stake} 🪙</span>}
       </div>
@@ -258,6 +264,7 @@ export default function Blackjack() {
                   hand={h}
                   label={hand.hands.length > 1 ? `Hand ${i + 1}` : 'You'}
                   showResult={done}
+                  isOnlyHand={hand.hands.length === 1}
                 />
               ))}
             </div>
