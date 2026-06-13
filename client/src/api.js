@@ -18,11 +18,6 @@ export const api = {
   getPlayer: (id) => request(`/api/players/${id}`),
   claim: (id) => request(`/api/players/${id}/claim`, { method: 'POST' }),
   claimDaily: (id) => request(`/api/players/${id}/daily`, { method: 'POST' }),
-  transact: (id, payload) =>
-    request(`/api/players/${id}/transactions`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
   getTransactions: (id) => request(`/api/players/${id}/transactions`),
   spinSlots: (playerId, bet) =>
     request('/api/games/slots/spin', {

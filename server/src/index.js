@@ -133,22 +133,15 @@ app.post('/api/players/:id/daily', (req, res) => {
   }
 });
 
-// Generic debit/credit — game pages can stub bet/payout flows against this.
-app.post('/api/players/:id/transactions', (req, res) => {
-  const amount = Number(req.body?.amount);
-  const type = req.body?.type === 'payout' ? 'payout' : req.body?.type === 'bet' ? 'bet' : 'adjust';
-  const game = typeof req.body?.game === 'string' ? req.body.game : null;
-  if (!Number.isFinite(amount) || amount === 0) {
-    return res.status(400).json({ error: 'amount must be a non-zero number' });
-  }
-  try {
-    const balance = applyTransaction(req.params.id, amount, type, game);
-    pushWallet(req.params.id, balance);
-    res.json({ balance });
-  } catch (err) {
-    sendError(res, err);
-  }
-});
+// NOTE: there is deliberately no generic POST /transactions write endpoint.
+// It existed as scaffolding so early game pages could stub bet/payout flows,
+// but every game now has its own audited route. A generic writer is a footgun:
+// it could record a game-tagged 'bet'/'payout' (e.g. game:'slots') straight to
+// the ledger, bypassing that game's reconciliation invariants — the slots
+// `spins` audit table (SUM(spins.payout) must equal slots payout credits) and
+// poker's buy-in/cash-out sum-to-zero. All balance changes must go through a
+// game route or the claim/daily faucets. The GET endpoint above stays (it's a
+// read-only history feed and can't break anything).
 
 // ---------- slots (Slots 2.0 "Midnight Vault", 3x5 / 20 lines) ----------
 
