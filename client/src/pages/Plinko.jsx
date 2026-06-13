@@ -19,7 +19,7 @@ export default function Plinko() {
     setInFlight((n) => Math.max(0, n - 1));
     setFeed((f) => [
       { key: feedKey.current++, multiplier: res.multiplier, payout: res.payout, bet: res.bet },
-      ...f.slice(0, 7),
+      ...f.slice(0, 5),
     ]);
   }
 
