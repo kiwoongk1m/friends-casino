@@ -134,17 +134,20 @@ This is where the spec both documents shipped behavior and fills gaps.
    delay; "wait for the next hand" is effectively "wait a few seconds." The complexity of
    dead-blind posting buys almost nothing in a fast 6-max friends game. Document the
    current "deal-in next hand" rule as the intended behavior.
-2. **Explicit sit-out (without disconnecting).** Currently the only way to sit out is to
-   leave or disconnect. **Recommendation: add a voluntary `sitOut` / `sitIn` toggle.** A
-   sitting-out player keeps their seat and stack but is excluded from `startHand`
-   eligibility (reuse the `leaving`/`disconnected` exclusion path). This lets a friend
-   grab a drink without losing their seat or stack. Low effort, high social value.
-3. **Waitlist when full.** With one 6-max table, a 7th friend is simply turned away —
-   bad for a group hang. **Recommendation: add a simple FIFO waitlist.** When the table
-   is full, `sit` enqueues the player (no tokens debited until seated); when a seat frees
-   up between hands, the head of the queue is offered the seat and prompted to confirm
-   their buy-in. Keep it dead simple: in-memory queue, broadcast position, no reserved
-   timers beyond a short "claim your seat" window.
+2. **Explicit sit-out (without disconnecting).** *Shipped.* A voluntary `sitOut` / sit-in
+   toggle (`POST /api/games/poker/sitout`) sets a `sittingOut` seat flag that excludes the
+   player from `maybeStartHand`/`startHand` eligibility while keeping their seat and stack
+   (they are not stood up at hand end like `leaving`/`disconnected` players are). Takes
+   effect from the next hand; the current hand, if any, plays out. Lets a friend grab a
+   drink without losing their seat.
+3. **Waitlist when full.** *Shipped (auto-seat variant).* When the table is full, `sit`
+   enqueues the player in an in-memory FIFO `waitlist` (broadcast in `poker:state`) with
+   **no tokens debited**. When a seat frees up between hands (`leave` while idle, or
+   `finishHand` cleanup), `fillSeatsFromWaitlist` seats the head of the queue
+   automatically — debiting their buy-in then, clamped to their current balance, and
+   dropping them if they've disconnected or can no longer afford the minimum. The buy-in
+   chosen at enqueue time stands in for the "confirm your seat" step, so there's no
+   separate claim handshake or reservation timer to manage.
 4. **Leaving mid-hand** is already handled well: if the leaver is all-in, the hand
    resolves before cash-out; otherwise they fold and stand up. Keep as-is.
 

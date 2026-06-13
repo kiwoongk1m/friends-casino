@@ -95,8 +95,11 @@ function buildPots(entries) {
 // ---------- table ----------
 
 export function createPokerTable(io, pushWallet) {
-  // seat: { playerId, name, stack, disconnected, leaving, graceTimer } | null
+  // seat: { playerId, name, stack, disconnected, leaving, sittingOut, graceTimer } | null
   const seats = new Array(SEATS).fill(null);
+  // FIFO waitlist when the table is full: { playerId, name, buyIn }. No tokens
+  // are debited until the player is actually seated (see fillSeatsFromWaitlist).
+  const waitlist = [];
   let hand = null;
   let handCounter = 0;
   let lastResult = null; // summary of the last finished hand (in-memory only)
@@ -123,8 +126,10 @@ export function createPokerTable(io, pushWallet) {
             name: s.name,
             stack: s.stack,
             disconnected: s.disconnected,
+            sittingOut: s.sittingOut,
           },
       ),
+      waitlist: waitlist.map((w) => ({ playerId: w.playerId, name: w.name })),
       hand: hand && {
         id: hand.id,
         street: hand.street, // preflop|flop|turn|river|showdown|complete
@@ -163,8 +168,8 @@ export function createPokerTable(io, pushWallet) {
   function sit(playerId, buyIn) {
     if (seatOf(playerId) !== -1)
       throw gameError('ALREADY_SEATED', 'You are already at the table');
-    const seatIdx = seats.findIndex((s) => s === null);
-    if (seatIdx === -1) throw gameError('TABLE_FULL', 'Table is full');
+    if (waitlist.some((w) => w.playerId === playerId))
+      throw gameError('ALREADY_WAITLISTED', 'You are already on the waitlist');
     if (buyIn < MIN_BUYIN || buyIn > MAX_BUYIN)
       throw gameError(
         'BAD_BUYIN',
@@ -172,6 +177,18 @@ export function createPokerTable(io, pushWallet) {
       );
     const player = getPlayer(playerId);
     if (!player) throw gameError('NOT_FOUND', 'Player not found');
+
+    const seatIdx = seats.findIndex((s) => s === null);
+    if (seatIdx === -1) {
+      // Table full → join the FIFO waitlist. Nothing is debited now; the buy-in
+      // is taken when a seat opens and we seat them (fillSeatsFromWaitlist).
+      if (player.balance < MIN_BUYIN)
+        throw gameError('INSUFFICIENT_FUNDS', 'Not enough tokens to buy in');
+      waitlist.push({ playerId, name: player.name, buyIn });
+      broadcast();
+      return { waitlisted: true, position: waitlist.length };
+    }
+
     // Overdraft check + ledger entry happen atomically here.
     const balance = applyTransaction(playerId, -buyIn, 'bet', 'poker');
     seats[seatIdx] = {
@@ -180,12 +197,61 @@ export function createPokerTable(io, pushWallet) {
       stack: buyIn,
       disconnected: false,
       leaving: false,
+      sittingOut: false,
       graceTimer: null,
     };
     pushWallet(playerId, balance);
     broadcast();
     maybeStartHand();
     return { balance, seat: seatIdx };
+  }
+
+  /**
+   * Seat as many waitlisted players as there are open seats. Called only at
+   * safe moments (between hands). Skips anyone no longer connected or who can no
+   * longer afford the minimum; clamps the buy-in to their current balance.
+   */
+  function fillSeatsFromWaitlist() {
+    while (waitlist.length && seats.includes(null)) {
+      const w = waitlist[0];
+      const connected = io.sockets.adapter.rooms.get(
+        `player:${w.playerId}`,
+      )?.size;
+      const player = getPlayer(w.playerId);
+      if (!connected || !player || seatOf(w.playerId) !== -1) {
+        waitlist.shift(); // gone, missing, or somehow already seated
+        continue;
+      }
+      const amount = Math.min(w.buyIn, player.balance);
+      if (amount < MIN_BUYIN) {
+        waitlist.shift(); // can't afford the minimum anymore — drop them
+        continue;
+      }
+      waitlist.shift();
+      const seatIdx = seats.findIndex((s) => s === null);
+      const balance = applyTransaction(w.playerId, -amount, 'bet', 'poker');
+      seats[seatIdx] = {
+        playerId: w.playerId,
+        name: player.name,
+        stack: amount,
+        disconnected: false,
+        leaving: false,
+        sittingOut: false,
+        graceTimer: null,
+      };
+      pushWallet(w.playerId, balance);
+    }
+  }
+
+  /** Voluntary sit-out: keep the seat and stack, but skip future hands. */
+  function setSitOut(playerId, sitOut) {
+    const seatIdx = seatOf(playerId);
+    if (seatIdx === -1) throw gameError('NOT_SEATED', 'You are not seated');
+    seats[seatIdx].sittingOut = sitOut === true;
+    broadcast();
+    // Takes effect from the next hand; the current hand (if any) plays out.
+    if (!seats[seatIdx].sittingOut) maybeStartHand();
+    return { sittingOut: seats[seatIdx].sittingOut, seat: seatIdx };
   }
 
   /** Credit the remaining stack back to the wallet and free the seat. */
@@ -208,7 +274,16 @@ export function createPokerTable(io, pushWallet) {
 
   function leave(playerId) {
     const seatIdx = seatOf(playerId);
-    if (seatIdx === -1) throw gameError('NOT_SEATED', 'You are not seated');
+    if (seatIdx === -1) {
+      // Not seated — they may just be waiting in line. No tokens to return.
+      const wi = waitlist.findIndex((w) => w.playerId === playerId);
+      if (wi !== -1) {
+        waitlist.splice(wi, 1);
+        broadcast();
+        return { left: 'waitlist' };
+      }
+      throw gameError('NOT_SEATED', 'You are not seated');
+    }
     const entry = liveStreet() ? hand.byId.get(playerId) : null;
     if (entry && !entry.folded) {
       if (entry.allIn) {
@@ -220,6 +295,12 @@ export function createPokerTable(io, pushWallet) {
       foldOutOfTurn(entry); // forfeit the live hand, chips stay in the pot
     }
     const balance = standUp(seatIdx);
+    // A seat just opened. Only refill between hands; mid-hand the seat stays
+    // empty until finishHand cleanup.
+    if (!hand) {
+      fillSeatsFromWaitlist();
+      maybeStartHand();
+    }
     broadcast();
     return { balance };
   }
@@ -229,7 +310,7 @@ export function createPokerTable(io, pushWallet) {
   function maybeStartHand() {
     if (hand || startTimer) return;
     const ready = seats.filter(
-      (s) => s && s.stack > 0 && !s.disconnected && !s.leaving,
+      (s) => s && s.stack > 0 && !s.disconnected && !s.leaving && !s.sittingOut,
     );
     if (ready.length < 2) return;
     startTimer = setTimeout(() => {
@@ -243,7 +324,8 @@ export function createPokerTable(io, pushWallet) {
     const eligible = [];
     for (let i = 0; i < SEATS; i++) {
       const s = seats[i];
-      if (s && s.stack > 0 && !s.disconnected && !s.leaving) eligible.push(i);
+      if (s && s.stack > 0 && !s.disconnected && !s.leaving && !s.sittingOut)
+        eligible.push(i);
     }
     if (eligible.length < 2) return;
 
@@ -601,10 +683,12 @@ export function createPokerTable(io, pushWallet) {
     setTimeout(() => {
       hand = null;
       // Stand up players who busted, left mid-hand, or never came back.
+      // (Sitting-out players keep their seat and stack — they're not stood up.)
       for (let i = 0; i < SEATS; i++) {
         const s = seats[i];
         if (s && (s.stack === 0 || s.leaving || s.disconnected)) standUp(i);
       }
+      fillSeatsFromWaitlist(); // seats just opened — pull in anyone waiting
       broadcast();
       maybeStartHand();
     }, HAND_END_PAUSE_MS);
@@ -650,6 +734,12 @@ export function createPokerTable(io, pushWallet) {
       if (!playerId) return;
       // Another tab/socket may still be registered for this player.
       if (io.sockets.adapter.rooms.get(`player:${playerId}`)?.size) return;
+      // If they were only waiting in line, drop them (nothing was committed).
+      const wi = waitlist.findIndex((w) => w.playerId === playerId);
+      if (wi !== -1) {
+        waitlist.splice(wi, 1);
+        broadcast();
+      }
       const seatIdx = seatOf(playerId);
       if (seatIdx === -1) return;
       const seat = seats[seatIdx];
@@ -673,5 +763,5 @@ export function createPokerTable(io, pushWallet) {
     });
   });
 
-  return { sit, leave, act };
+  return { sit, leave, act, setSitOut };
 }

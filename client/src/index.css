@@ -1138,6 +1138,22 @@ input:focus {
   align-items: center;
   gap: 10px;
 }
+.poker-seat-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.poker-waitlist-line {
+  text-align: center;
+  margin: 4px 0;
+}
+.poker-waitlist-status {
+  text-align: center;
+  max-width: 32rem;
+  margin: 0 auto 10px;
+}
 
 .poker-sit-form {
   display: flex;

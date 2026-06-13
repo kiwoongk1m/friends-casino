@@ -76,6 +76,11 @@ export default function Poker() {
     hand && hand.street !== 'showdown' && hand.street !== 'complete';
   const mySeat = seats.findIndex((s) => s?.playerId === player.id);
   const seated = mySeat !== -1;
+  const sittingOut = seated && seats[mySeat]?.sittingOut;
+  const waitlist = game?.waitlist ?? [];
+  const myWaitlistPos = waitlist.findIndex((w) => w.playerId === player.id);
+  const waitlisted = myWaitlistPos !== -1;
+  const tableFull = seats.length > 0 && seats.every(Boolean);
   const myEntry = hand?.players.find((p) => p.playerId === player.id) ?? null;
   const myStack = seated ? seats[mySeat].stack : 0;
   const isMyTurn = live && myEntry && hand.actionSeat === myEntry.seat;
@@ -112,8 +117,10 @@ export default function Poker() {
   const onSit = () =>
     call(async () => {
       const buyIn = Math.trunc(Number(buyInInput));
-      const { balance } = await api.pokerSit(player.id, buyIn);
-      setBalance(balance);
+      const r = await api.pokerSit(player.id, buyIn);
+      // Seated → balance is returned now; waitlisted → debited later (the
+      // wallet updates via socket when a seat opens).
+      if (r.balance != null) setBalance(r.balance);
     });
 
   const onLeave = () =>
@@ -121,6 +128,8 @@ export default function Poker() {
       const r = await api.pokerLeave(player.id);
       if (r.balance != null) setBalance(r.balance);
     });
+
+  const onSitOut = (next) => call(() => api.pokerSitOut(player.id, next));
 
   const onAction = (action, amount = null) =>
     call(() => api.pokerAction(player.id, action, amount));
@@ -168,6 +177,9 @@ export default function Poker() {
                       <span className="muted"> (you)</span>
                     )}
                     {s.disconnected && ' 🔌'}
+                    {s.sittingOut && !s.disconnected && (
+                      <span className="muted"> 💤</span>
+                    )}
                   </div>
                   <div className="poker-seat-stack">
                     {s.stack.toLocaleString()} 🪙
@@ -252,43 +264,65 @@ export default function Poker() {
         {error && <span className="text-lose">{error}</span>}
       </div>
 
+      {waitlist.length > 0 && (
+        <p className="muted poker-waitlist-line">
+          ⏳ Waitlist: {waitlist.map((w) => w.name).join(', ')}
+        </p>
+      )}
+
       {!seated ? (
-        <div className="poker-sit">
-          <div className="bet-row">
-            {QUICK_BUYINS.map((b) => (
-              <button
-                key={b}
-                className={`btn btn-small ${Number(buyInInput) === b ? 'btn-active' : ''}`}
-                onClick={() => setBuyInInput(String(b))}
-                disabled={busy}
-              >
-                {b}
-              </button>
-            ))}
-          </div>
-          <div className="poker-sit-form">
-            <input
-              type="number"
-              min={game.buyIn.min}
-              max={game.buyIn.max}
-              value={buyInInput}
-              onChange={(e) => setBuyInInput(e.target.value)}
-              disabled={busy}
-            />
-            <button
-              className="btn btn-spin"
-              onClick={onSit}
-              disabled={busy || seats.every(Boolean)}
-            >
-              {seats.every(Boolean) ? 'Table full' : 'Sit down'}
+        waitlisted ? (
+          <div className="poker-sit">
+            <p className="poker-waitlist-status">
+              ⏳ You're <strong>#{myWaitlistPos + 1}</strong> in line
+              {waitlist.length > 1 ? ` of ${waitlist.length}` : ''}. You'll be
+              seated automatically when a spot opens — no tokens are taken until
+              then.
+            </p>
+            <button className="btn btn-small" onClick={onLeave} disabled={busy}>
+              Leave queue
             </button>
           </div>
-          {balance !== null && balance < Number(buyInInput) && (
-            <p className="muted">
-              Not enough tokens — grab free tokens from the wallet up top.
-            </p>
-          )}
-        </div>
+        ) : (
+          <div className="poker-sit">
+            <div className="bet-row">
+              {QUICK_BUYINS.map((b) => (
+                <button
+                  key={b}
+                  className={`btn btn-small ${Number(buyInInput) === b ? 'btn-active' : ''}`}
+                  onClick={() => setBuyInInput(String(b))}
+                  disabled={busy}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
+            <div className="poker-sit-form">
+              <input
+                type="number"
+                min={game.buyIn.min}
+                max={game.buyIn.max}
+                value={buyInInput}
+                onChange={(e) => setBuyInInput(e.target.value)}
+                disabled={busy}
+              />
+              <button
+                className="btn btn-spin"
+                onClick={onSit}
+                disabled={
+                  busy || (balance !== null && balance < Number(buyInInput))
+                }
+              >
+                {tableFull ? 'Join waitlist' : 'Sit down'}
+              </button>
+            </div>
+            {balance !== null && balance < Number(buyInInput) && (
+              <p className="muted">
+                Not enough tokens — grab free tokens from the wallet up top.
+              </p>
+            )}
+          </div>
+        )
       ) : (
         <div className="poker-controls">
           {myHole && myEntry && !myEntry.folded && (
@@ -370,9 +404,32 @@ export default function Poker() {
             </p>
           )}
 
-          <button className="btn btn-small" onClick={onLeave} disabled={busy}>
-            Stand up{myStack > 0 && ` (+${myStack.toLocaleString()} 🪙)`}
-          </button>
+          <div className="poker-seat-controls">
+            {sittingOut ? (
+              <>
+                <span className="muted">💤 Sitting out — you'll skip hands. </span>
+                <button
+                  className="btn btn-small"
+                  onClick={() => onSitOut(false)}
+                  disabled={busy}
+                >
+                  I'm back
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn btn-small"
+                onClick={() => onSitOut(true)}
+                disabled={busy}
+                title="Keep your seat and stack but sit out the next hands"
+              >
+                Sit out
+              </button>
+            )}
+            <button className="btn btn-small" onClick={onLeave} disabled={busy}>
+              Stand up{myStack > 0 && ` (+${myStack.toLocaleString()} 🪙)`}
+            </button>
+          </div>
         </div>
       )}
     </div>

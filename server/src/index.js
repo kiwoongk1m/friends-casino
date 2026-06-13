@@ -382,6 +382,17 @@ app.post('/api/games/poker/leave', (req, res) => {
   }
 });
 
+// Voluntary sit-out toggle: keep your seat + stack but skip hands.
+app.post('/api/games/poker/sitout', (req, res) => {
+  const { playerId, sitOut } = req.body ?? {};
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  try {
+    res.json(poker.setSitOut(playerId, sitOut === true));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
 const POKER_ACTIONS = ['fold', 'check', 'call', 'bet', 'raise', 'allin'];
 
 app.post('/api/games/poker/action', (req, res) => {
