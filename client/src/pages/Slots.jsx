@@ -10,18 +10,15 @@ const { display, paylines, paytable } = config;
 
 const QUICK_BETS = [20, 50, 100, 200, 500];
 const ROYALS = ['A', 'K', 'Q', 'J', 'T'];
-const SHUFFLE_SYMBOLS = Object.keys(paytable); // what cycles while reels spin
+const SYMBOLS = Object.keys(paytable); // pool of symbols for the spinning blur
 
-const SHUFFLE_MS = 70; // symbol churn while a reel spins
-const FIRST_STOP_MS = 600; // reel 1 stops after this
-const STAGGER_MS = 180; // each later reel stops this much later
+const FILLER_ROWS = 18; // random symbols a reel scrolls past before its landing 3
+const SPIN_FIRST_MS = 1300; // reel 1's roll duration
+const SPIN_STAGGER_MS = 260; // each later reel rolls this much longer (stops later)
 const WIN_CYCLE_MS = 1400; // rotate through multiple wins
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-const randomSymbol = () =>
-  SHUFFLE_SYMBOLS[Math.floor(Math.random() * SHUFFLE_SYMBOLS.length)];
-const randomColumn = () => [randomSymbol(), randomSymbol(), randomSymbol()];
+const randomSymbol = () => SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)];
+const makeFiller = () => Array.from({ length: FILLER_ROWS }, randomSymbol);
 
 const ATTRACT_WINDOW = [
   ['KEY', 'SEV', 'A'],
@@ -30,6 +27,80 @@ const ATTRACT_WINDOW = [
   ['K', 'BAG', 'T'],
   ['A', 'SEV', 'KEY'],
 ];
+
+function ReelCell({ sym, hit, dim, wild }) {
+  return (
+    <div
+      className={`mv-cell ${ROYALS.includes(sym) ? 'mv-cell-royal' : ''} ${hit ? 'mv-cell-hit' : ''} ${
+        dim ? 'mv-cell-dim' : ''
+      }`}
+    >
+      <span>{display[sym] ?? sym}</span>
+      {wild && <span className="mv-wild-badge">×{wild}</span>}
+    </div>
+  );
+}
+
+// One reel. At rest it shows the three `final` symbols (with win highlights);
+// when `spinId` changes it scrolls a tall strip of filler that decelerates and
+// lands exactly on `final`, then calls onRest. The strip end is computed in CSS
+// from the cell-size variables so it works at every breakpoint.
+function Reel({ final, spinId, durationMs, highlights, onRest }) {
+  const [rolling, setRolling] = useState(false);
+  const [strip, setStrip] = useState(final); // long filler strip, only while rolling
+  const prevSpin = useRef(spinId);
+  const finalRef = useRef(final);
+  finalRef.current = final;
+
+  useEffect(() => {
+    if (spinId === prevSpin.current) return; // ignore the initial mount
+    prevSpin.current = spinId;
+    // Filler symbols on top, the three target symbols at the bottom; the strip
+    // scrolls up so the targets glide into view and settle.
+    setStrip([...makeFiller(), ...finalRef.current]);
+    setRolling(true);
+  }, [spinId]);
+
+  if (rolling) {
+    return (
+      <div className="mv-reel">
+        <div
+          key={spinId}
+          className="mv-strip mv-strip-rolling"
+          style={{
+            '--mv-to': `calc(${-FILLER_ROWS} * (var(--mv-cell-h) + var(--mv-gap)))`,
+            '--mv-dur': `${durationMs}ms`,
+          }}
+          onAnimationEnd={() => {
+            setRolling(false);
+            onRest?.();
+          }}
+        >
+          {strip.map((sym, i) => (
+            <ReelCell key={i} sym={sym} />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // At rest the reel just shows the current target symbols (with highlights).
+  return (
+    <div className="mv-reel mv-reel-rest">
+      <div className="mv-strip">
+        {final.map((sym, row) => (
+          <ReelCell
+            key={row}
+            sym={sym}
+            hit={highlights?.[row]?.hit}
+            dim={highlights?.[row]?.dim}
+            wild={highlights?.[row]?.wild}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Everything worth highlighting, one entry per win component. */
 function buildWinEvents(res) {
@@ -59,8 +130,8 @@ function buildWinEvents(res) {
 export default function Slots() {
   const { player, balance, setBalance } = usePlayer();
   const [betInput, setBetInput] = useState('20');
-  const [grid, setGrid] = useState(ATTRACT_WINDOW); // 5 columns × 3 symbol names
-  const [spinningReels, setSpinningReels] = useState([false, false, false, false, false]);
+  const [reelTargets, setReelTargets] = useState(ATTRACT_WINDOW); // 5 cols × 3 names
+  const [spinNonce, setSpinNonce] = useState(0); // bump to roll the reels
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState(null); // server SpinResult + bet/balance
   const [winIdx, setWinIdx] = useState(0);
@@ -69,7 +140,8 @@ export default function Slots() {
   const [pickAward, setPickAward] = useState(0); // interactive pick, credited server-side
   const [resumePick, setResumePick] = useState(false); // orphaned pick session after refresh
   const [error, setError] = useState('');
-  const spinningRef = useRef(spinningReels);
+  const pendingRef = useRef(null); // server result held until the reels land
+  const landedRef = useRef(0); // how many reels have stopped this spin
 
   const activeBonus = bonusIdx < bonusQueue.length ? bonusQueue[bonusIdx] : null;
 
@@ -89,11 +161,6 @@ export default function Slots() {
     };
   }, [player?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const setReelSpin = (next) => {
-    spinningRef.current = next;
-    setSpinningReels(next);
-  };
-
   async function onSpin() {
     const bet = Math.trunc(Number(betInput));
     if (!Number.isFinite(bet) || bet < 20 || bet > 500) {
@@ -107,39 +174,38 @@ export default function Slots() {
     setBonusQueue([]);
     setBonusIdx(0);
     setPickAward(0);
-    setReelSpin([true, true, true, true, true]);
-    const shuffle = setInterval(() => {
-      setGrid((g) => g.map((col, r) => (spinningRef.current[r] ? randomColumn() : col)));
-    }, SHUFFLE_MS);
+    landedRef.current = 0;
     try {
       const res = await api.spinSlots(player.id, bet);
-      // Server already resolved everything — stop the reels one by one.
-      for (let r = 0; r < 5; r++) {
-        await sleep(r === 0 ? FIRST_STOP_MS : STAGGER_MS);
-        setGrid((g) => g.map((col, i) => (i === r ? res.window[r] : col)));
-        setReelSpin(spinningRef.current.map((s, i) => (i === r ? false : s)));
-      }
-      clearInterval(shuffle);
       // res.balance already reflects the base credit (lines + scatter + free
-      // spins + hold&win). The pick award is credited later by the server when
-      // the interactive round resolves; PickBonus pushes that balance up.
+      // spins + hold&win); the pick award is credited later by the server.
       setBalance(res.balance);
-      setResult(res);
-      // Queue bonuses in engine order: free spins → pick → hold & win.
-      const queue = [];
-      if (res.freeSpins) queue.push('freeSpins');
-      if (res.pick) queue.push('pick'); // res.pick = { pending, boxes }
-      if (res.holdWin) queue.push('holdWin');
-      setBonusQueue(queue);
-      setBonusIdx(0);
+      // Hold the result until the reels finish rolling, then start them.
+      pendingRef.current = res;
+      setReelTargets(res.window);
+      setSpinNonce((n) => n + 1);
     } catch (err) {
-      clearInterval(shuffle);
-      setReelSpin([false, false, false, false, false]);
-      setGrid(ATTRACT_WINDOW);
+      setReelTargets(ATTRACT_WINDOW);
       setError(err.message);
-    } finally {
       setSpinning(false);
     }
+  }
+
+  // Each reel reports when it stops; once all five have landed, reveal the
+  // wins and queue any bonuses (free spins → pick → hold & win).
+  function onReelRest() {
+    landedRef.current += 1;
+    if (landedRef.current < 5) return;
+    const res = pendingRef.current;
+    setSpinning(false);
+    if (!res) return;
+    setResult(res);
+    const queue = [];
+    if (res.freeSpins) queue.push('freeSpins');
+    if (res.pick) queue.push('pick'); // res.pick = { pending, boxes }
+    if (res.holdWin) queue.push('holdWin');
+    setBonusQueue(queue);
+    setBonusIdx(0);
   }
 
   // Step to the next queued bonus. The wallet badge updates itself: base
@@ -173,6 +239,17 @@ export default function Slots() {
     for (const w of result.wilds ?? []) wildAt[w.cell] = w.multiplier;
   }
 
+  // Per-reel highlight info (hit / dim / wild for its three rows), applied once
+  // the reel has stopped. No highlights while spinning or before a result.
+  function reelHighlights(r) {
+    if (!result || spinning) return undefined;
+    return [0, 1, 2].map((row) => {
+      const cell = r * 3 + row;
+      const hit = Boolean(activeWin?.cells.includes(cell));
+      return { hit, dim: activeWin && !hit, wild: wildAt[cell] };
+    });
+  }
+
   const bet = Math.trunc(Number(betInput));
 
   return (
@@ -182,25 +259,15 @@ export default function Slots() {
 
       <div className="mv-stage">
         <div className="mv-grid">
-          {grid.map((col, r) => (
-            <div key={r} className={`mv-reel ${spinningReels[r] ? 'mv-reel-spinning' : ''}`}>
-              {col.map((sym, row) => {
-                const cell = r * 3 + row;
-                const hit = activeWin?.cells.includes(cell);
-                const dim = activeWin && !hit;
-                return (
-                  <div
-                    key={row}
-                    className={`mv-cell ${ROYALS.includes(sym) ? 'mv-cell-royal' : ''} ${
-                      hit ? 'mv-cell-hit' : ''
-                    } ${dim ? 'mv-cell-dim' : ''}`}
-                  >
-                    <span>{display[sym] ?? sym}</span>
-                    {wildAt[cell] && <span className="mv-wild-badge">×{wildAt[cell]}</span>}
-                  </div>
-                );
-              })}
-            </div>
+          {reelTargets.map((col, r) => (
+            <Reel
+              key={r}
+              final={col}
+              spinId={spinNonce}
+              durationMs={SPIN_FIRST_MS + r * SPIN_STAGGER_MS}
+              highlights={reelHighlights(r)}
+              onRest={onReelRest}
+            />
           ))}
         </div>
 

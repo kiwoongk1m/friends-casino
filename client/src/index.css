@@ -486,8 +486,11 @@ input:focus {
 }
 
 .mv-grid {
+  --mv-cell-w: 84px;
+  --mv-cell-h: 74px;
+  --mv-gap: 8px;
   display: flex;
-  gap: 8px;
+  gap: var(--mv-gap);
   background:
     radial-gradient(120% 120% at 50% 0, rgba(233, 200, 115, 0.06), transparent 60%),
     linear-gradient(180deg, var(--bg-elev-2), var(--bg-elev-1));
@@ -498,16 +501,40 @@ input:focus {
   box-shadow: var(--sh-3), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
+/* Each reel is a clipped viewport; the strip inside scrolls vertically. */
 .mv-reel {
+  width: var(--mv-cell-w);
+  height: calc(3 * var(--mv-cell-h) + 2 * var(--mv-gap));
+  overflow: hidden;
+}
+.mv-reel-rest {
+  overflow: visible; /* let the win glow / scale spill out once stopped */
+}
+.mv-strip {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--mv-gap);
+  will-change: transform;
+}
+.mv-strip-rolling {
+  animation: mv-roll var(--mv-dur, 1600ms) cubic-bezier(0.16, 0.55, 0.12, 1) forwards;
+}
+@keyframes mv-roll {
+  from {
+    transform: translateY(0);
+    filter: blur(2.5px);
+  }
+  to {
+    transform: translateY(var(--mv-to));
+    filter: blur(0);
+  }
 }
 
 .mv-cell {
   position: relative;
-  width: 84px;
-  height: 74px;
+  width: var(--mv-cell-w);
+  height: var(--mv-cell-h);
+  flex: none;
   background: linear-gradient(180deg, var(--bg-deep), #0a1120);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-md);
@@ -523,10 +550,6 @@ input:focus {
   font-weight: 800;
   color: #b9c4dd;
   font-family: var(--font-display);
-}
-.mv-reel-spinning .mv-cell {
-  border-color: var(--gold-deep);
-  filter: blur(1.5px) brightness(0.85);
 }
 .mv-cell-hit {
   border-color: var(--gold);
@@ -809,9 +832,11 @@ input:focus {
 }
 
 @media (max-width: 540px) {
+  .mv-grid {
+    --mv-cell-w: 58px;
+    --mv-cell-h: 56px;
+  }
   .mv-cell {
-    width: 58px;
-    height: 56px;
     font-size: 1.45rem;
   }
   .mv-cell-royal {
