@@ -63,6 +63,69 @@ function Hand({ label, hand, hideHole }) {
   );
 }
 
+// The dealer's hole card: shows its back, then rotates horizontally to reveal
+// the face. It stays mounted through the reveal so it flips in place rather
+// than vanishing. `front` may be null until the face is known (done phase).
+function FlipCard({ front, flipped }) {
+  return (
+    <div className="bj-flip">
+      <div className={`bj-flip-inner ${flipped ? 'bj-flip-on' : ''}`}>
+        <div className="bj-flip-face bj-flip-back bj-card bj-card-down">🂠</div>
+        <div
+          className={`bj-flip-face bj-flip-front bj-card ${front && RED_SUITS.has(front.suit) ? 'bj-card-red' : ''}`}
+        >
+          {front && (
+            <>
+              <span className="bj-card-rank">{front.rank}</span>
+              <span className="bj-card-suit">{front.suit}</span>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Dealer hand with hole-card flip + staggered draw. `revealCount` is null at
+// rest (show everything), otherwise the number of cards revealed so far.
+function DealerHand({ dealer, phase, revealCount, dealSeq }) {
+  const animating = revealCount !== null;
+  const cards = dealer.cards;
+  const up = cards[0];
+  const holeFront = phase === 'done' ? cards[1] : null; // known only once resolved
+  const holeFlipped = phase === 'done' && (!animating || revealCount >= 2);
+
+  const draws = [];
+  for (let i = 2; i < cards.length; i++) {
+    if (!animating || i < revealCount) draws.push(i);
+  }
+
+  let label;
+  if (phase === 'player') {
+    label = `${dealer.soft && dealer.total <= 21 ? 'soft ' : ''}${dealer.total} + ?`;
+  } else if (animating && revealCount < 2) {
+    label = `${handValue(cards.slice(0, 1)).total} + ?`; // hole not flipped yet
+  } else {
+    const v = handValue(animating ? cards.slice(0, revealCount) : cards);
+    label = `${v.soft && v.total <= 21 ? 'soft ' : ''}${v.total}`;
+  }
+
+  return (
+    <div className="bj-hand">
+      <div className="bj-hand-label">
+        Dealer <span className="bj-total">{label}</span>
+      </div>
+      <div className="bj-cards">
+        {up && <Card key={`up-${dealSeq}`} card={up} />}
+        <FlipCard key={`hole-${dealSeq}`} front={holeFront} flipped={holeFlipped} />
+        {draws.map((i) => (
+          <Card key={`d${i}-${dealSeq}`} card={cards[i]} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ResultBanner({ hand }) {
   const stake = hand.bet * (hand.doubled ? 2 : 1);
   switch (hand.result) {
@@ -99,6 +162,7 @@ export default function Blackjack() {
   const [betInput, setBetInput] = useState('25');
   const [hand, setHand] = useState(null); // server view of the current hand
   const [revealCount, setRevealCount] = useState(null); // dealer cards shown while drawing
+  const [dealSeq, setDealSeq] = useState(0); // bumps each deal so the flip card remounts
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const runId = useRef(0);
@@ -115,7 +179,9 @@ export default function Blackjack() {
       const res = await fn();
       setBalance(res.balance);
       const full = res.dealer?.cards.length ?? 0;
-      if (res.phase === 'done' && full > prevUp) {
+      // Only animate when coming from the player's turn (a real face-down hole
+      // was on the table). A dealt blackjack just resolves face-up.
+      if (res.phase === 'done' && prevUp >= 1 && full > prevUp) {
         // Deal the dealer's remaining cards out one at a time.
         const id = ++runId.current;
         setHand(res);
@@ -146,6 +212,7 @@ export default function Blackjack() {
       setError('Enter a bet of at least 1');
       return;
     }
+    setDealSeq((s) => s + 1); // fresh hand → remount the hole flip card face-down
     act(() => api.blackjackDeal(player.id, bet));
   }
 
@@ -155,16 +222,6 @@ export default function Blackjack() {
   const canDouble =
     inHand && hand.canDouble && balance !== null && balance >= hand.bet;
 
-  // The dealer hand as it should render right now: the hidden up-card during
-  // the player's turn, a growing slice while drawing out, the full hand at rest.
-  let dealerHand = hand?.dealer;
-  let dealerHideHole = hand?.dealer?.hidden;
-  if (hand && animating) {
-    const shown = hand.dealer.cards.slice(0, revealCount);
-    dealerHand = { cards: shown, ...handValue(shown) };
-    dealerHideHole = false;
-  }
-
   return (
     <div className="blackjack">
       <h1>🃏 Blackjack</h1>
@@ -172,7 +229,12 @@ export default function Blackjack() {
       <div className="bj-table">
         {hand ? (
           <>
-            <Hand label="Dealer" hand={dealerHand} hideHole={dealerHideHole} />
+            <DealerHand
+              dealer={hand.dealer}
+              phase={hand.phase}
+              revealCount={revealCount}
+              dealSeq={dealSeq}
+            />
             <Hand label="You" hand={hand.player} />
           </>
         ) : (
