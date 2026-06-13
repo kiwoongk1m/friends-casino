@@ -86,7 +86,7 @@ const PlinkoBoard = forwardRef(function PlinkoBoard({ onLand }, ref) {
       const binTop = padTop + ROWS * rowH;
       geomRef.current = {
         W, H, unit, padTop, rowH, binH, centerX, pegs, binTop,
-        ballR: unit * 0.3,
+        ballR: unit * 0.19,
         pegR: Math.max(2, unit * 0.09),
         pegYOf: (r) => padTop + r * rowH,
         binCenterX: (i) => centerX + (i - CENTER) * unit,
