@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { usePlayer } from '../player.jsx';
+import CrashRocket from './CrashRocket.jsx';
+import * as sound from '../sound.js';
 
 const QUICK_BETS = [10, 25, 50, 100, 250];
 
@@ -20,6 +22,18 @@ export default function Crash() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lastResult, setLastResult] = useState(null); // { type: 'win'|'lose', ... }
+  const [soundOn, setSoundOn] = useState(false);
+
+  // The AudioContext can only start from a user gesture (this toggle click).
+  async function toggleSound() {
+    if (soundOn) {
+      sound.disable();
+      setSoundOn(false);
+    } else {
+      const ok = await sound.enable();
+      setSoundOn(ok);
+    }
+  }
 
   // Subscribe to the shared round; server is the only source of truth.
   useEffect(() => {
@@ -104,6 +118,7 @@ export default function Crash() {
       const { balance, payout, multiplier } = await api.crashCashout(player.id);
       setBalance(balance);
       setLastResult({ type: 'win', payout, multiplier });
+      if (soundOn) sound.cashChime();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -126,29 +141,45 @@ export default function Crash() {
       </div>
 
       <div className="crash-display">
-        {game.phase === 'betting' && (
-          <>
-            <div className="crash-phase">Place your bets</div>
-            <div className="crash-mult crash-countdown">{(countdown / 1000).toFixed(1)}s</div>
-            {myBet && (
-              <div className="text-win">
-                Bet locked in: {myBet.amount} 🪙
-                {myBet.auto != null && ` (auto @ ${myBet.auto.toFixed(2)}x)`} — get ready!
-              </div>
-            )}
-          </>
-        )}
-        {game.phase === 'running' && (
-          <div className="crash-mult" style={{ color: multColor(multiplier) }}>
-            {multiplier.toFixed(2)}x
-          </div>
-        )}
-        {game.phase === 'crashed' && (
-          <>
-            <div className="crash-mult crash-busted">💥 {game.crashPoint.toFixed(2)}x</div>
-            <div className="crash-phase text-lose">CRASHED</div>
-          </>
-        )}
+        <CrashRocket
+          phase={game.phase}
+          multiplier={multiplier}
+          crashPoint={game.phase === 'crashed' ? game.crashPoint : null}
+          soundOn={soundOn}
+        />
+        <button
+          className="crash-sound-toggle"
+          onClick={toggleSound}
+          title={soundOn ? 'Mute sound' : 'Enable sound'}
+          aria-label={soundOn ? 'Mute sound' : 'Enable sound'}
+        >
+          {soundOn ? '🔊' : '🔇'}
+        </button>
+        <div className="crash-overlay">
+          {game.phase === 'betting' && (
+            <>
+              <div className="crash-phase">Place your bets</div>
+              <div className="crash-mult crash-countdown">{(countdown / 1000).toFixed(1)}s</div>
+              {myBet && (
+                <div className="text-win">
+                  Bet locked in: {myBet.amount} 🪙
+                  {myBet.auto != null && ` (auto @ ${myBet.auto.toFixed(2)}x)`} — get ready!
+                </div>
+              )}
+            </>
+          )}
+          {game.phase === 'running' && (
+            <div className="crash-mult" style={{ color: multColor(multiplier) }}>
+              {multiplier.toFixed(2)}x
+            </div>
+          )}
+          {game.phase === 'crashed' && (
+            <>
+              <div className="crash-mult crash-busted">💥 {game.crashPoint.toFixed(2)}x</div>
+              <div className="crash-phase text-lose">CRASHED</div>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="result-line">

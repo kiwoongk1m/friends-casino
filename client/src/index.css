@@ -906,21 +906,60 @@ input:focus {
 }
 
 .crash-display {
+  position: relative;
   width: 100%;
   max-width: 520px;
-  min-height: 200px;
-  background:
-    radial-gradient(120% 90% at 50% 120%, rgba(124, 147, 255, 0.1), transparent 60%),
-    linear-gradient(180deg, var(--bg-elev-2), var(--bg-elev-1));
+  height: 320px;
   border: 1px solid var(--border-gold);
   border-radius: var(--r-xl);
+  overflow: hidden;
+  box-shadow: var(--sh-3), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.crash-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Multiplier / phase text floats over the animation; it must not eat clicks. */
+.crash-overlay {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px;
-  box-shadow: var(--sh-3), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.crash-sound-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  background: rgba(7, 11, 22, 0.6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  width: 34px;
+  height: 34px;
+  font-size: 1rem;
+  cursor: pointer;
+  line-height: 1;
+  transition: filter var(--t-fast), transform var(--t-fast);
+}
+.crash-sound-toggle:hover {
+  filter: brightness(1.3);
+  transform: scale(1.06);
+}
+.crash-sound-toggle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 .crash-phase {
