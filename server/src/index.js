@@ -9,9 +9,10 @@ import {
   getTransactions,
   recordSpin,
 } from './db.js';
-import { playSpin } from './slots2/engine.js';
+import { playSpin, compileConfig } from './slots2/engine.js';
 import { createRng } from './slots2/rng.js';
 import slotsConfig from './slots2/config.medium.js';
+import * as slotsPick from './slotsPick.js';
 import { dropBall } from './plinko.js';
 import { createCrashGame } from './crash.js';
 import { createPokerTable } from './poker.js';
@@ -117,9 +118,19 @@ app.post('/api/players/:id/transactions', (req, res) => {
 
 // ---------- slots (Slots 2.0 "Midnight Vault", 3x5 / 20 lines) ----------
 
-// One seeded spin: debit stake -> playSpin (features fully resolved) -> one
-// aggregate credit. The (seed, configVersion, stake) triple is stored in the
-// `spins` audit table so any outcome replays via scripts/slots2-replay.mjs.
+// One seeded spin: debit stake -> playSpin -> one aggregate credit for the
+// base game + scatter + free spins + hold&win. The (seed, configVersion,
+// stake) triple is stored in the `spins` audit table so any outcome replays
+// via scripts/slots2-replay.mjs.
+//
+// Pick-a-Prize is the one deferred component: when it triggers we run the spin
+// with deferPick so the engine builds the box layout (same RNG draws) but does
+// NOT auto-resolve/credit the award. The audit row is recorded with the
+// base-only payout; an interactive session (see slotsPick.js) credits the pick
+// award and bumps that same row at round end so SUM(spins.payout) still equals
+// total slots ledger credits.
+
+const slotsCompiled = compileConfig(slotsConfig);
 
 app.post('/api/games/slots/spin', (req, res) => {
   const { playerId } = req.body ?? {};
@@ -129,11 +140,19 @@ app.post('/api/games/slots/spin', (req, res) => {
     return res.status(400).json({ error: 'bet must be between 20 and 500' });
   }
   try {
+    // A pick round left open from a previous spin is forfeited (banked) first
+    // so the ledger never drifts; only then debit the new bet.
+    slotsPick.forfeitIfAny(playerId);
+
     // Debit the bet first — overdraft check happens here.
     let balance = applyTransaction(playerId, -bet, 'bet', 'slots');
     const seed = randomBytes(16);
-    const result = playSpin(slotsConfig, createRng(seed), bet);
-    recordSpin({
+    const result = playSpin(slotsConfig, createRng(seed), bet, { deferPick: true });
+    const pickPending = Boolean(result.pick?.deferred);
+
+    // totalPayout already excludes the deferred pick award — record it as the
+    // base-only audited payout.
+    const spinId = recordSpin({
       playerId,
       game: 'slots',
       stake: bet,
@@ -144,8 +163,58 @@ app.post('/api/games/slots/spin', (req, res) => {
     if (result.totalPayout > 0) {
       balance = applyTransaction(playerId, result.totalPayout, 'payout', 'slots');
     }
+
+    // The layout must never leave the server. Replace it with a pending flag.
+    const payload = { ...result };
+    if (pickPending) {
+      slotsPick.startSession(playerId, {
+        compiled: slotsCompiled,
+        layout: result.pick.layout,
+        stake: bet,
+        spinId,
+      });
+      payload.pick = { pending: true, boxes: slotsCompiled.pick.boxes };
+    }
+
     pushWallet(playerId, balance);
-    res.json({ engine: `slots2/${slotsConfig.configVersion}`, ...result, bet, balance });
+    res.json({ engine: `slots2/${slotsConfig.configVersion}`, ...payload, bet, balance });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Interactive Pick-a-Prize: GET state (resume), POST a box choice. The server
+// reveals; the client only ever sends a box index. Unopened box contents are
+// never serialised.
+app.get('/api/games/slots/pick/:playerId', (req, res) => {
+  try {
+    res.json(slotsPick.getState(req.params.playerId));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/games/slots/pick/state', (req, res) => {
+  const { playerId } = req.body ?? {};
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  try {
+    res.json(slotsPick.getState(playerId));
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post('/api/games/slots/pick/choose', (req, res) => {
+  const { playerId } = req.body ?? {};
+  const boxIndex = Math.trunc(Number(req.body?.boxIndex));
+  if (!playerId) return res.status(400).json({ error: 'playerId is required' });
+  if (!Number.isInteger(boxIndex)) {
+    return res.status(400).json({ error: 'boxIndex is required' });
+  }
+  try {
+    const state = slotsPick.choose(playerId, boxIndex);
+    if (state.balance !== undefined) pushWallet(playerId, state.balance);
+    res.json(state);
   } catch (err) {
     sendError(res, err);
   }

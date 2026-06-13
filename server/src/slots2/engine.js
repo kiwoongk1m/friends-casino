@@ -205,6 +205,21 @@ function windowNames(c, cells) {
   return win;
 }
 
+/**
+ * Per-cell wild multiplier list (cell = reel * 3 + row) for the UI's ×2/×3
+ * badges. Pure presentation data derived from already-drawn multipliers — it
+ * consumes no RNG, so adding it to a result is outcome-neutral.
+ */
+function wildBadges(c, cells, wildMults) {
+  const wilds = [];
+  if (wildMults) {
+    for (let i = 0; i < CELLS; i++) {
+      if (cells[i] === c.wildId) wilds.push({ cell: i, multiplier: wildMults[i] });
+    }
+  }
+  return wilds;
+}
+
 const countOf = (cells, id) => {
   let n = 0;
   for (let i = 0; i < CELLS; i++) if (cells[i] === id) n++;
@@ -231,6 +246,7 @@ function playFreeSpins(c, rng, stake, spinsAwarded) {
     total += amount;
     spins.push({
       window: windowNames(c, cells),
+      wilds: wildBadges(c, cells, wildMults),
       heat,
       lineWins,
       linesTotal,
@@ -248,12 +264,22 @@ const EXTRA_PICK = 'EXTRA_PICK';
 const DOUBLE = 'DOUBLE';
 
 /**
- * "Vault Crack" Pick-a-Prize. The full box layout is shuffled up front with
- * alarms forced out of the first `alarmSafePicks` reveals; contents map to
- * reveal order, so which box the player taps is cosmetic and EV is
- * pick-order-independent.
+ * Map one box's raw content to its reveal descriptor (what the client sees for
+ * an *opened* box). Numeric contents are stake-multiplier prizes.
  */
-function playPick(c, rng, stake) {
+function revealOf(item) {
+  return typeof item === 'number' ? { content: 'PRIZE', mult: item } : { content: item };
+}
+
+/**
+ * Build the "Vault Crack" box layout: shuffle the contents up front with alarms
+ * forced out of the first `alarmSafePicks` reveals. This is the ONLY part that
+ * consumes RNG (prize draws, shuffle, alarm-safe swaps) and its draw order is
+ * fixed — the player's choice of which box to open is cosmetic and EV is
+ * pick-order-independent. `layout` is a plain array of box contents (ALARM /
+ * EXTRA_PICK / DOUBLE / number); index 0.. = box index.
+ */
+export function buildPickLayout(c, rng) {
   const p = c.pick;
   const contents = [];
   for (let i = 0; i < p.alarms; i++) contents.push(ALARM);
@@ -271,27 +297,55 @@ function playPick(c, rng, stake) {
       }
     }
   }
+  return contents;
+}
 
+/**
+ * Pure resolver: replay a sequence of opened box indexes against a layout.
+ * No RNG, no I/O — given (layout, pickedIndexes) the award is fully determined.
+ * `startPicks` defaults to the config value; EXTRA_PICK boxes grant +1, DOUBLE
+ * boxes double the final multiplier, ALARM ends the round immediately.
+ * Returns the same shape `playPick` used to: { reveals, prizeSum, multiplier,
+ * alarmHit, total }. `pickedIndexes` must reference distinct, in-range boxes.
+ */
+export function resolvePick(c, layout, pickedIndexes, stake) {
+  const p = c.pick;
   const reveals = [];
   let picks = p.startPicks;
   let prizeSum = 0;
   let multiplier = 1;
   let alarmHit = false;
-  for (let i = 0; i < contents.length && picks > 0; i++) {
-    const item = contents[i];
+  for (const idx of pickedIndexes) {
+    if (picks <= 0) break;
+    const item = layout[idx];
     picks--;
     if (item === ALARM) {
       alarmHit = true;
-      reveals.push({ content: ALARM });
+      reveals.push({ box: idx, ...revealOf(item) });
       break;
     }
     if (item === EXTRA_PICK) picks++;
     else if (item === DOUBLE) multiplier *= 2;
     else prizeSum += item;
-    reveals.push(typeof item === 'number' ? { content: 'PRIZE', mult: item } : { content: item });
+    reveals.push({ box: idx, ...revealOf(item) });
   }
   const total = stake * prizeSum * multiplier;
   return { reveals, prizeSum, multiplier, alarmHit, total };
+}
+
+/**
+ * Auto-resolve mode (the engine default): open boxes in layout order, which —
+ * because the layout is already shuffled and alarm-safe — reproduces the
+ * legacy behaviour bit-for-bit. The live server overrides this with real
+ * player picks via buildPickLayout + resolvePick.
+ */
+function playPick(c, rng, stake) {
+  const layout = buildPickLayout(c, rng);
+  const order = layout.map((_, i) => i); // open boxes 0,1,2,… in layout order
+  const res = resolvePick(c, layout, order, stake);
+  // Legacy reveals carried no box index; strip it so auto-resolved results
+  // (replay/harness) stay byte-identical to the pre-refactor output.
+  return { ...res, reveals: res.reveals.map(({ box, ...rest }) => rest) };
 }
 
 /** "Lockdown" Hold & Win: 3 respins, counter resets on any new coin. */
@@ -334,11 +388,25 @@ function playHoldWin(c, rng, stake, cells) {
   return { coins: coinList, respins: respinLog, filled, grand, total };
 }
 
+/** Expose the compiled (cached) config so a server can reuse its `pick` etc. */
+export function compileConfig(config) {
+  return compile(config);
+}
+
 /**
  * Play one full spin, with any triggered features fully resolved.
  * Returns a SpinResult; `totalPayout` is the sum of every component.
+ *
+ * options.deferPick (default false): when the pick bonus triggers, build the
+ * box LAYOUT (consuming the exact same RNG draws as auto-resolution would) but
+ * do NOT auto-resolve or add a pick award. The result carries
+ * `result.pick = { deferred: true, layout }` and `totalPayout` excludes the
+ * pick — the live server then drives an interactive round. RNG consumption is
+ * byte-for-byte identical to the default, because only buildPickLayout draws
+ * randomness; resolvePick is pure. Replay/harness use the default and stay
+ * bit-compatible with previously stored seeds.
  */
-export function playSpin(config, rng, stake) {
+export function playSpin(config, rng, stake, options = {}) {
   if (!Number.isInteger(stake) || stake <= 0) {
     throw new Error(`playSpin: stake must be a positive integer (got ${stake})`);
   }
@@ -354,12 +422,7 @@ export function playSpin(config, rng, stake) {
 
   // Per-cell wild multipliers (cell = reel * 3 + row) — presentation data for
   // the UI's x2/x3 badges; the math already consumed them via evalLines.
-  const wilds = [];
-  if (wildMults) {
-    for (let i = 0; i < CELLS; i++) {
-      if (cells[i] === c.wildId) wilds.push({ cell: i, multiplier: wildMults[i] });
-    }
-  }
+  const wilds = wildBadges(c, cells, wildMults);
 
   const result = {
     configVersion: config.configVersion,
@@ -388,8 +451,14 @@ export function playSpin(config, rng, stake) {
       }
     }
     if (onAll) {
-      result.pick = playPick(c, rng, stake);
-      result.totalPayout += result.pick.total;
+      if (options.deferPick) {
+        // Build the layout (same RNG draws); defer the award to the live
+        // interactive round. totalPayout intentionally excludes the pick.
+        result.pick = { deferred: true, layout: buildPickLayout(c, rng) };
+      } else {
+        result.pick = playPick(c, rng, stake);
+        result.totalPayout += result.pick.total;
+      }
     }
   }
 

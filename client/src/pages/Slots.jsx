@@ -4,6 +4,7 @@ import { usePlayer } from '../player.jsx';
 // Single source of truth for display names, paylines and paytable — the same
 // config object the server's engine spins against (pure data, no node deps).
 import config from '../../../server/src/slots2/config.medium.js';
+import { FreeSpinsBonus, PickBonus, HoldWinBonus } from './SlotsBonus.jsx';
 
 const { display, paylines, paytable } = config;
 
@@ -15,12 +16,6 @@ const SHUFFLE_MS = 70; // symbol churn while a reel spins
 const FIRST_STOP_MS = 600; // reel 1 stops after this
 const STAGGER_MS = 180; // each later reel stops this much later
 const WIN_CYCLE_MS = 1400; // rotate through multiple wins
-
-const FEATURE_META = {
-  freeSpins: { icon: '🚨', title: 'FREE SPINS' },
-  pick: { icon: '🧰', title: 'VAULT CRACK' },
-  holdWin: { icon: '🪙', title: 'LOCKDOWN' },
-};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -69,9 +64,30 @@ export default function Slots() {
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState(null); // server SpinResult + bet/balance
   const [winIdx, setWinIdx] = useState(0);
-  const [featureOpen, setFeatureOpen] = useState(false);
+  const [bonusQueue, setBonusQueue] = useState([]); // ['freeSpins','pick','holdWin']
+  const [bonusIdx, setBonusIdx] = useState(0);
+  const [pickAward, setPickAward] = useState(0); // interactive pick, credited server-side
+  const [resumePick, setResumePick] = useState(false); // orphaned pick session after refresh
   const [error, setError] = useState('');
   const spinningRef = useRef(spinningReels);
+
+  const activeBonus = bonusIdx < bonusQueue.length ? bonusQueue[bonusIdx] : null;
+
+  // Resume an interactive Vault Crack left open by a refresh/reconnect: the
+  // server still holds the session, so re-open the pick takeover on mount.
+  useEffect(() => {
+    if (!player) return;
+    let alive = true;
+    api
+      .slotsPickState(player.id)
+      .then((st) => {
+        if (alive && st && !st.finished) setResumePick(true);
+      })
+      .catch(() => {}); // 400 = no session, nothing to resume
+    return () => {
+      alive = false;
+    };
+  }, [player?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setReelSpin = (next) => {
     spinningRef.current = next;
@@ -88,7 +104,9 @@ export default function Slots() {
     setError('');
     setResult(null);
     setWinIdx(0);
-    setFeatureOpen(false);
+    setBonusQueue([]);
+    setBonusIdx(0);
+    setPickAward(0);
     setReelSpin([true, true, true, true, true]);
     const shuffle = setInterval(() => {
       setGrid((g) => g.map((col, r) => (spinningRef.current[r] ? randomColumn() : col)));
@@ -102,9 +120,18 @@ export default function Slots() {
         setReelSpin(spinningRef.current.map((s, i) => (i === r ? false : s)));
       }
       clearInterval(shuffle);
+      // res.balance already reflects the base credit (lines + scatter + free
+      // spins + hold&win). The pick award is credited later by the server when
+      // the interactive round resolves; PickBonus pushes that balance up.
       setBalance(res.balance);
       setResult(res);
-      if (res.freeSpins || res.pick || res.holdWin) setFeatureOpen(true);
+      // Queue bonuses in engine order: free spins → pick → hold & win.
+      const queue = [];
+      if (res.freeSpins) queue.push('freeSpins');
+      if (res.pick) queue.push('pick'); // res.pick = { pending, boxes }
+      if (res.holdWin) queue.push('holdWin');
+      setBonusQueue(queue);
+      setBonusIdx(0);
     } catch (err) {
       clearInterval(shuffle);
       setReelSpin([false, false, false, false, false]);
@@ -114,6 +141,21 @@ export default function Slots() {
       setSpinning(false);
     }
   }
+
+  // Step to the next queued bonus. The wallet badge updates itself: base
+  // components arrived with the spin response, and the pick award is pushed
+  // live over the socket by the server's choose route — so there's nothing to
+  // credit here, only sequencing. We record the pick award purely to show the
+  // correct grand total in the post-bonus banner.
+  function advanceBonus(award) {
+    if (activeBonus === 'pick' && Number.isFinite(award)) setPickAward(award);
+    setBonusIdx((i) => i + 1);
+  }
+
+  // Engine totalPayout excludes the deferred pick award; add it back for the
+  // banner once the interactive round has resolved.
+  const grandTotal = result ? result.totalPayout + pickAward : 0;
+  const bonusesPending = bonusQueue.length > 0 && bonusIdx < bonusQueue.length;
 
   const winEvents = result && !spinning ? buildWinEvents(result) : [];
   const activeWin = winEvents.length ? winEvents[winIdx % winEvents.length] : null;
@@ -132,7 +174,6 @@ export default function Slots() {
   }
 
   const bet = Math.trunc(Number(betInput));
-  const triggered = result && (result.freeSpins || result.pick || result.holdWin);
 
   return (
     <div className="slots">
@@ -163,16 +204,25 @@ export default function Slots() {
           ))}
         </div>
 
-        {featureOpen && result && (
+        {((activeBonus && result) || resumePick) && (
           <div className="mv-overlay">
-            <div className="mv-overlay-card">
-              <FeatureSummary result={result} />
-              <div className="mv-overlay-total">
-                Total win +{result.totalPayout.toLocaleString()} 🪙
-              </div>
-              <button className="btn" onClick={() => setFeatureOpen(false)}>
-                Collect
-              </button>
+            <div className="mv-overlay-card mv-bonus-card">
+              {activeBonus === 'freeSpins' && result && (
+                <FreeSpinsBonus freeSpins={result.freeSpins} onDone={advanceBonus} />
+              )}
+              {(activeBonus === 'pick' || resumePick) && (
+                <PickBonus
+                  playerId={player.id}
+                  boxes={result?.pick?.boxes}
+                  onDone={(award) => {
+                    setResumePick(false);
+                    advanceBonus(award);
+                  }}
+                />
+              )}
+              {activeBonus === 'holdWin' && result && (
+                <HoldWinBonus holdWin={result.holdWin} onDone={advanceBonus} />
+              )}
             </div>
           </div>
         )}
@@ -180,12 +230,13 @@ export default function Slots() {
 
       <div className="result-line">
         {error && <span className="text-lose">{error}</span>}
-        {!error && result && result.totalPayout > 0 && (
-          <span className="mv-banner-win">
-            WIN +{result.totalPayout.toLocaleString()} 🪙
-          </span>
+        {!error && result && bonusesPending && (
+          <span className="mv-banner-win">Bonus in play…</span>
         )}
-        {!error && result && result.totalPayout === 0 && (
+        {!error && result && !bonusesPending && grandTotal > 0 && (
+          <span className="mv-banner-win">WIN +{grandTotal.toLocaleString()} 🪙</span>
+        )}
+        {!error && result && !bonusesPending && grandTotal === 0 && (
           <span className="text-lose">No win — lost {result.bet} 🪙</span>
         )}
         {!error && !result && !spinning && <span className="muted">Place your bet</span>}
@@ -193,18 +244,13 @@ export default function Slots() {
       </div>
 
       <div className="mv-win-detail">
-        {activeWin && (
+        {activeWin && !bonusesPending && (
           <span>
             {activeWin.label} — +{activeWin.amount.toLocaleString()} 🪙
             {winEvents.length > 1 && (
               <span className="muted"> ({(winIdx % winEvents.length) + 1}/{winEvents.length})</span>
             )}
           </span>
-        )}
-        {!activeWin && triggered && !featureOpen && (
-          <button className="btn btn-small" onClick={() => setFeatureOpen(true)}>
-            Show bonus summary
-          </button>
         )}
       </div>
 
@@ -246,69 +292,6 @@ export default function Slots() {
       <Paytable />
     </div>
   );
-}
-
-function FeatureSummary({ result }) {
-  const parts = [];
-  if (result.freeSpins) {
-    const fs = result.freeSpins;
-    const maxHeat = Math.max(...fs.spins.map((s) => s.heat));
-    parts.push(
-      <div key="fs" className="mv-feature">
-        <div className="mv-overlay-title">
-          {FEATURE_META.freeSpins.icon} {FEATURE_META.freeSpins.title}
-        </div>
-        <div>
-          {fs.totalSpins} spins ({fs.spinsAwarded} awarded
-          {fs.totalSpins > fs.spinsAwarded ? ` + ${fs.totalSpins - fs.spinsAwarded} retriggered` : ''}
-          ), Heat ×{maxHeat} reached — won {fs.total.toLocaleString()} 🪙
-        </div>
-      </div>,
-    );
-  }
-  if (result.pick) {
-    const p = result.pick;
-    parts.push(
-      <div key="pick" className="mv-feature">
-        <div className="mv-overlay-title">
-          {FEATURE_META.pick.icon} {FEATURE_META.pick.title}
-        </div>
-        <div className="mv-chips">
-          {p.reveals.map((r, i) => (
-            <span key={i} className="mv-chip">
-              {r.content === 'PRIZE' && `${r.mult}× stake`}
-              {r.content === 'EXTRA_PICK' && '+1 pick'}
-              {r.content === 'DOUBLE' && '×2 all'}
-              {r.content === 'ALARM' && '🚨 ALARM'}
-            </span>
-          ))}
-        </div>
-        <div>won {p.total.toLocaleString()} 🪙</div>
-      </div>,
-    );
-  }
-  if (result.holdWin) {
-    const hw = result.holdWin;
-    parts.push(
-      <div key="hw" className="mv-feature">
-        <div className="mv-overlay-title">
-          {FEATURE_META.holdWin.icon} {FEATURE_META.holdWin.title}
-        </div>
-        <div className="mv-chips">
-          {hw.coins.map((c, i) => (
-            <span key={i} className="mv-chip">
-              {c.label} ({c.amount.toLocaleString()})
-            </span>
-          ))}
-        </div>
-        <div>
-          {hw.coins.length} coins{hw.filled ? ` — VAULT FILLED! GRAND +${hw.grand.toLocaleString()}` : ''} — won{' '}
-          {hw.total.toLocaleString()} 🪙
-        </div>
-      </div>,
-    );
-  }
-  return <>{parts}</>;
 }
 
 function Paytable() {

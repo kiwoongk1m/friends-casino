@@ -28,6 +28,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ playerId, bet }),
     }),
+  slotsPickState: (playerId) => request(`/api/games/slots/pick/${playerId}`),
+  slotsPickChoose: (playerId, boxIndex) =>
+    request('/api/games/slots/pick/choose', {
+      method: 'POST',
+      body: JSON.stringify({ playerId, boxIndex }),
+    }),
   dropPlinko: (playerId, bet) =>
     request('/api/games/plinko/drop', {
       method: 'POST',

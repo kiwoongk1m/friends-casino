@@ -108,6 +108,15 @@ export function recordSpin({ playerId, game, stake, payout, seed, configVersion 
   return lastInsertRowid;
 }
 
+/**
+ * Bump a spin's audited payout (e.g. when an interactive Pick-a-Prize round
+ * resolves after the base spin was already recorded). Adds `delta` to the
+ * stored payout so SUM(spins.payout) keeps matching total slots ledger credits.
+ */
+export function addSpinPayout(spinId, delta) {
+  db.prepare('UPDATE spins SET payout = payout + ? WHERE id = ?').run(Math.trunc(delta), spinId);
+}
+
 export function getTransactions(playerId, limit = 20) {
   return db
     .prepare(
