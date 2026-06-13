@@ -24,7 +24,6 @@ function slotColor(i) {
 const PlinkoBoard = forwardRef(function PlinkoBoard({ onLand }, ref) {
   const canvasRef = useRef(null);
   const ballsRef = useRef([]);
-  const pingsRef = useRef([]); // transient peg flashes {x,y,life}
   const flashRef = useRef(new Array(SLOTS).fill(0)); // bin flash timestamps
   const geomRef = useRef(null);
   const onLandRef = useRef(onLand);
@@ -132,9 +131,6 @@ const PlinkoBoard = forwardRef(function PlinkoBoard({ onLand }, ref) {
           b.y = g.pegYOf(b.row);
           b.vy = -Math.abs(b.vy) * PEG_REST; // little hop
           b.vx += (Math.random() - 0.5) * g.unit * 1.4; // natural scatter
-          // light the nearest peg in this row
-          const px = g.centerX + (b.off[b.row] ?? 0) * g.unit;
-          pingsRef.current.push({ x: px, y: g.pegYOf(b.row), life: 0.35 });
           b.row += 1;
         }
 
@@ -160,12 +156,6 @@ const PlinkoBoard = forwardRef(function PlinkoBoard({ onLand }, ref) {
             }
           }
         }
-      }
-      // peg pings fade
-      const pings = pingsRef.current;
-      for (let i = pings.length - 1; i >= 0; i--) {
-        pings[i].life -= dt;
-        if (pings[i].life <= 0) pings.splice(i, 1);
       }
     }
 
@@ -201,16 +191,6 @@ const PlinkoBoard = forwardRef(function PlinkoBoard({ onLand }, ref) {
         ctx.fillText(label, cx, g.binTop + g.binH / 2 - g.unit * (1 - t) * 0.06);
         ctx.globalAlpha = 1;
       }
-
-      // peg pings (under pegs)
-      ctx.globalCompositeOperation = 'lighter';
-      for (const p of pingsRef.current) {
-        ctx.fillStyle = `rgba(233,200,115,${p.life})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, g.pegR * 3 * p.life, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalCompositeOperation = 'source-over';
 
       // pegs
       ctx.fillStyle = 'rgba(220,228,245,0.85)';
