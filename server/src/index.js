@@ -276,6 +276,12 @@ app.post('/api/games/plinko/drop', (req, res) => {
 // server-side session, payout credits at hand end. The dealer's hole card is
 // never present in responses until the hand is over.
 
+// Resume endpoint: a client that reloaded mid-hand fetches this on mount to
+// rehydrate the live session the server still holds.
+app.get('/api/games/blackjack/state/:playerId', (req, res) => {
+  res.json(blackjack.getState(req.params.playerId));
+});
+
 app.post('/api/games/blackjack/deal', (req, res) => {
   const { playerId } = req.body ?? {};
   const bet = Math.trunc(Number(req.body?.bet));

@@ -190,6 +190,25 @@ export default function Blackjack() {
   // Invalidate any in-flight reveal loop on unmount.
   useEffect(() => () => void (runId.current += 1), []);
 
+  // Rehydrate a hand the server still holds after a page reload, so a mid-hand
+  // refresh resumes where it left off instead of stranding the debited bet.
+  useEffect(() => {
+    if (!player) return;
+    let alive = true;
+    api
+      .blackjackState(player.id)
+      .then((st) => {
+        if (alive && st && st.phase === 'player') {
+          setHand(st);
+          setBalance(st.balance);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [player?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function act(fn) {
     setBusy(true);
     setError('');

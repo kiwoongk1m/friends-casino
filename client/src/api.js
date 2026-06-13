@@ -45,6 +45,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ playerId }),
     }),
+  blackjackState: (playerId) => request(`/api/games/blackjack/state/${playerId}`),
   crashBet: (playerId, bet, autoCashout = null) =>
     request('/api/games/crash/bet', {
       method: 'POST',

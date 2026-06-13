@@ -169,6 +169,17 @@ function activeSession(playerId) {
   return session;
 }
 
+/**
+ * Current hand state for a player, so a client that reloaded mid-hand can
+ * rehydrate (the session lives only in server memory). Returns the same view
+ * as the action routes, or { phase: 'idle' } when there's no session.
+ */
+export function getState(playerId) {
+  const session = sessions.get(playerId);
+  if (!session) return { phase: 'idle' };
+  return view(session, getPlayer(playerId)?.balance ?? 0);
+}
+
 export function deal(playerId, bet) {
   const existing = sessions.get(playerId);
   if (existing && existing.phase !== 'done') {
