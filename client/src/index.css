@@ -1140,6 +1140,45 @@ input:focus {
   gap: 8px;
 }
 
+/* Player hands sit in a row; with splits there can be up to four. */
+.bj-player-hands {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 18px;
+}
+.bj-player-hands.bj-multi .bj-hand {
+  padding: 8px 10px 6px;
+  border-radius: var(--r-md);
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid transparent;
+}
+.bj-player-hands.bj-multi .bj-card {
+  width: 46px;
+  height: 66px;
+}
+/* The hand currently being played glows gold. */
+.bj-hand-active {
+  border-color: var(--border-gold) !important;
+  box-shadow: var(--glow-gold);
+}
+.bj-hand-won {
+  border-color: rgba(70, 209, 138, 0.5) !important;
+}
+.bj-hand-lost {
+  opacity: 0.62;
+}
+.bj-hand-bet {
+  font-size: 0.62rem;
+  color: var(--gold);
+  letter-spacing: 0.06em;
+}
+.bj-hand-result {
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .bj-hand-label {
   font-size: 0.78rem;
   letter-spacing: 0.14em;

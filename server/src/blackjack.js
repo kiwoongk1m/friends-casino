@@ -4,10 +4,15 @@ import { getPlayer, applyTransaction } from './db.js';
 // Heads-up blackjack vs the dealer. Lean ruleset:
 //   - fresh single 52-card deck per hand, crypto-shuffled
 //   - hit / stand / double down (first two cards only, one card then auto-stand)
+//   - split a matching-rank pair into separate hands; resplit up to 4 hands,
+//     double-after-split allowed, split aces get exactly one card each
 //   - dealer stands on ALL 17s (including soft 17)
-//   - blackjack (ace + ten on the first two cards) pays 3:2, floored to ints
+//   - blackjack (ace + ten on the first two cards) pays 3:2, floored to ints;
+//     a 21 made after a split is an ordinary 21 (pays 1:1)
 //   - push returns the stake
-// Future work: splits, insurance, surrender, multi-deck shoe.
+// Future work: insurance, surrender, multi-deck shoe.
+
+const MAX_HANDS = 4;
 
 function gameError(code, message) {
   const err = new Error(message);
@@ -52,66 +57,108 @@ export function handValue(cards) {
 }
 
 const isBlackjack = (cards) => cards.length === 2 && handValue(cards).total === 21;
+const stakeOf = (hand) => hand.bet * (hand.doubled ? 2 : 1);
 
-// In-memory sessions, one hand per player. No DB persistence: an abandoned
-// hand simply stays debited (acceptable for the prototype).
+// In-memory sessions, one round (possibly several hands) per player. No DB
+// persistence: an abandoned round simply stays debited (fine for the prototype).
 const sessions = new Map();
+
+function newHand(cards, bet) {
+  return { cards, bet, doubled: false, done: false, splitAce: false, result: null, payout: 0 };
+}
 
 /** What the client is allowed to see. Hole card stays hidden until 'done'. */
 function view(session, balance) {
-  const playerHand = handValue(session.player);
-  const base = {
-    phase: session.phase, // 'player' | 'done'
-    bet: session.bet, // per-unit bet; total stake = bet * (doubled ? 2 : 1)
-    doubled: session.doubled,
-    player: { cards: session.player, ...playerHand },
-    canHit: session.phase === 'player',
-    canDouble:
-      session.phase === 'player' && session.player.length === 2 && !session.doubled,
-    balance,
-  };
-  if (session.phase === 'done') {
+  const phase = session.phase; // 'player' | 'done'
+  const hands = session.hands.map((h, i) => {
+    const v = handValue(h.cards);
     return {
-      ...base,
-      dealer: { cards: session.dealer, ...handValue(session.dealer) },
-      result: session.result, // 'blackjack' | 'win' | 'push' | 'lose'
-      payout: session.payout, // gross tokens credited (0 on a loss)
+      cards: h.cards,
+      total: v.total,
+      soft: v.soft,
+      bet: h.bet,
+      doubled: h.doubled,
+      done: h.done,
+      active: phase === 'player' && i === session.active,
+      result: phase === 'done' ? h.result : null,
+      payout: phase === 'done' ? h.payout : 0,
     };
+  });
+  const base = { phase, bet: session.bet, active: session.active, hands, balance };
+
+  if (phase === 'player') {
+    const cur = session.hands[session.active];
+    base.canHit = true; // the active hand is always still playable
+    base.canDouble = cur.cards.length === 2 && !cur.doubled && !cur.splitAce;
+    base.canSplit =
+      cur.cards.length === 2 &&
+      cur.cards[0].rank === cur.cards[1].rank &&
+      session.hands.length < MAX_HANDS;
+    const up = session.dealer[0];
+    base.dealer = { cards: [up], ...handValue([up]), hidden: true };
+    return base;
   }
-  // In flight: only the upcard exists as far as the client knows.
-  const upcard = session.dealer[0];
-  return { ...base, dealer: { cards: [upcard], ...handValue([upcard]), hidden: true } };
+  base.dealer = { cards: session.dealer, ...handValue(session.dealer) };
+  base.result = session.result; // overall headline: blackjack|win|push|lose
+  base.payout = session.totalPayout; // total credited across all hands
+  return base;
 }
 
-/** Dealer draws to 17+ (stands on all 17s), then the hand is settled. */
-function dealerPlayAndSettle(playerId, session) {
-  while (handValue(session.dealer).total < 17) {
-    session.dealer.push(session.deck.pop());
-  }
-  const stake = session.bet * (session.doubled ? 2 : 1);
-  const playerTotal = handValue(session.player).total;
-  const dealerTotal = handValue(session.dealer).total;
-  if (dealerTotal > 21 || playerTotal > dealerTotal) {
-    return finish(playerId, session, 'win', stake * 2); // stake back + 1:1
-  }
-  if (playerTotal === dealerTotal) {
-    return finish(playerId, session, 'push', stake); // stake back
-  }
-  return finish(playerId, session, 'lose', 0);
-}
-
-/** Mark the hand over, credit any payout, return the final view. */
-function finish(playerId, session, result, payout) {
+/** Credit the summed payout once, mark the round done, return the final view. */
+function finishRound(playerId, session) {
   session.phase = 'done';
-  session.result = result;
-  session.payout = payout;
-  let balance;
-  if (payout > 0) {
-    balance = applyTransaction(playerId, payout, 'payout', 'blackjack');
-  } else {
-    balance = getPlayer(playerId).balance;
-  }
+  session.totalPayout = session.hands.reduce((t, h) => t + h.payout, 0);
+  const balance =
+    session.totalPayout > 0
+      ? applyTransaction(playerId, session.totalPayout, 'payout', 'blackjack')
+      : getPlayer(playerId).balance;
+  session.result = summarize(session.hands);
   return view(session, balance);
+}
+
+function summarize(hands) {
+  if (hands.length === 1) return hands[0].result;
+  const net = hands.reduce((t, h) => t + h.payout - stakeOf(h), 0);
+  return net > 0 ? 'win' : net < 0 ? 'lose' : 'push';
+}
+
+/** Dealer draws to 17+ (unless every player hand busted), then settle each. */
+function settleAll(playerId, session) {
+  const anyAlive = session.hands.some((h) => handValue(h.cards).total <= 21);
+  if (anyAlive) {
+    while (handValue(session.dealer).total < 17) session.dealer.push(session.deck.pop());
+  }
+  const dealerTotal = handValue(session.dealer).total;
+  const dealerBust = dealerTotal > 21;
+  for (const h of session.hands) {
+    const t = handValue(h.cards).total;
+    const stake = stakeOf(h);
+    if (t > 21) {
+      h.result = 'lose';
+      h.payout = 0;
+    } else if (dealerBust || t > dealerTotal) {
+      h.result = 'win';
+      h.payout = stake * 2; // stake back + 1:1
+    } else if (t === dealerTotal) {
+      h.result = 'push';
+      h.payout = stake; // stake back
+    } else {
+      h.result = 'lose';
+      h.payout = 0;
+    }
+  }
+  return finishRound(playerId, session);
+}
+
+/** Move to the next unfinished hand, or settle the round if none remain. */
+function advance(playerId, session) {
+  for (let i = session.active + 1; i < session.hands.length; i++) {
+    if (!session.hands[i].done) {
+      session.active = i;
+      return view(session, getPlayer(playerId).balance);
+    }
+  }
+  return settleAll(playerId, session);
 }
 
 function activeSession(playerId) {
@@ -137,47 +184,95 @@ export function deal(playerId, bet) {
   const session = {
     bet,
     deck,
-    player: [deck.pop(), deck.pop()],
     dealer: [deck.pop(), deck.pop()],
-    doubled: false,
+    hands: [newHand([deck.pop(), deck.pop()], bet)],
+    active: 0,
     phase: 'player',
     result: null,
-    payout: 0,
+    totalPayout: 0,
   };
   sessions.set(playerId, session);
 
-  const playerBJ = isBlackjack(session.player);
+  const hand0 = session.hands[0];
+  const playerBJ = isBlackjack(hand0.cards);
   const dealerBJ = isBlackjack(session.dealer);
-  if (playerBJ && dealerBJ) return finish(playerId, session, 'push', bet);
-  if (playerBJ) return finish(playerId, session, 'blackjack', bet + Math.floor(bet * 1.5));
-  if (dealerBJ) return finish(playerId, session, 'lose', 0);
-
+  if (playerBJ || dealerBJ) {
+    hand0.done = true;
+    if (playerBJ && dealerBJ) {
+      hand0.result = 'push';
+      hand0.payout = bet;
+    } else if (playerBJ) {
+      hand0.result = 'blackjack';
+      hand0.payout = bet + Math.floor(bet * 1.5);
+    } else {
+      hand0.result = 'lose';
+      hand0.payout = 0;
+    }
+    return finishRound(playerId, session);
+  }
   return view(session, balance);
 }
 
 export function hit(playerId) {
   const session = activeSession(playerId);
-  session.player.push(session.deck.pop());
-  const { total } = handValue(session.player);
-  if (total > 21) return finish(playerId, session, 'lose', 0);
-  if (total === 21) return dealerPlayAndSettle(playerId, session); // auto-stand
+  const h = session.hands[session.active];
+  h.cards.push(session.deck.pop());
+  if (handValue(h.cards).total >= 21) {
+    h.done = true; // bust or 21 → stand and move on
+    return advance(playerId, session);
+  }
   return view(session, getPlayer(playerId).balance);
 }
 
 export function stand(playerId) {
   const session = activeSession(playerId);
-  return dealerPlayAndSettle(playerId, session);
+  session.hands[session.active].done = true;
+  return advance(playerId, session);
 }
 
 export function double(playerId) {
   const session = activeSession(playerId);
-  if (session.player.length !== 2 || session.doubled) {
+  const h = session.hands[session.active];
+  if (h.cards.length !== 2 || h.doubled || h.splitAce) {
     throw gameError('NO_DOUBLE', 'Double down is only allowed on your first two cards');
   }
-  // Debit the second stake first — throws on overdraft, hand stays live.
-  applyTransaction(playerId, -session.bet, 'bet', 'blackjack');
-  session.doubled = true;
-  session.player.push(session.deck.pop()); // exactly one card…
-  if (handValue(session.player).total > 21) return finish(playerId, session, 'lose', 0);
-  return dealerPlayAndSettle(playerId, session); // …then forced stand
+  // Debit the extra stake first — throws on overdraft, hand stays live.
+  applyTransaction(playerId, -h.bet, 'bet', 'blackjack');
+  h.doubled = true;
+  h.cards.push(session.deck.pop()); // exactly one card…
+  h.done = true; // …then forced stand
+  return advance(playerId, session);
+}
+
+export function split(playerId) {
+  const session = activeSession(playerId);
+  const h = session.hands[session.active];
+  if (h.cards.length !== 2 || h.cards[0].rank !== h.cards[1].rank) {
+    throw gameError('NO_SPLIT', 'You can only split a matching pair');
+  }
+  if (session.hands.length >= MAX_HANDS) {
+    throw gameError('NO_SPLIT', `You can have at most ${MAX_HANDS} hands`);
+  }
+  // Each split costs another bet — throws on overdraft, hand stays live.
+  applyTransaction(playerId, -h.bet, 'bet', 'blackjack');
+
+  const isAce = h.cards[0].rank === 'A';
+  const moved = h.cards.pop(); // the matched card starts the new hand
+  h.cards.push(session.deck.pop()); // current hand draws its second card
+  const nh = newHand([moved, session.deck.pop()], h.bet); // new hand draws too
+  session.hands.splice(session.active + 1, 0, nh);
+
+  if (isAce) {
+    // Split aces get exactly one card each, then stand.
+    h.splitAce = true;
+    nh.splitAce = true;
+    h.done = true;
+    nh.done = true;
+  } else {
+    if (handValue(h.cards).total >= 21) h.done = true; // auto-stand on 21
+    if (handValue(nh.cards).total >= 21) nh.done = true;
+  }
+
+  if (h.done) return advance(playerId, session);
+  return view(session, getPlayer(playerId).balance);
 }

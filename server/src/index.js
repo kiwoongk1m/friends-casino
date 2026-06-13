@@ -292,7 +292,7 @@ app.post('/api/games/blackjack/deal', (req, res) => {
   }
 });
 
-for (const action of ['hit', 'stand', 'double']) {
+for (const action of ['hit', 'stand', 'double', 'split']) {
   app.post(`/api/games/blackjack/${action}`, (req, res) => {
     const { playerId } = req.body ?? {};
     if (!playerId) return res.status(400).json({ error: 'playerId is required' });

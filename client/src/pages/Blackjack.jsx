@@ -38,31 +38,6 @@ function Card({ card }) {
   );
 }
 
-function HoleCard() {
-  return <div className="bj-card bj-card-down">🂠</div>;
-}
-
-function Hand({ label, hand, hideHole }) {
-  return (
-    <div className="bj-hand">
-      <div className="bj-hand-label">
-        {label}
-        <span className="bj-total">
-          {hand.soft && hand.total <= 21 ? 'soft ' : ''}
-          {hand.total}
-          {hideHole ? ' + ?' : ''}
-        </span>
-      </div>
-      <div className="bj-cards">
-        {hand.cards.map((c, i) => (
-          <Card key={i} card={c} />
-        ))}
-        {hideHole && <HoleCard />}
-      </div>
-    </div>
-  );
-}
-
 // The dealer's hole card: shows its back, then rotates horizontally to reveal
 // the face. It stays mounted through the reveal so it flips in place rather
 // than vanishing. `front` may be null until the face is known (done phase).
@@ -126,35 +101,74 @@ function DealerHand({ dealer, phase, revealCount, dealSeq }) {
   );
 }
 
-function ResultBanner({ hand }) {
+// One of the player's (possibly several) hands.
+function PlayerHand({ hand, label, showResult }) {
   const stake = hand.bet * (hand.doubled ? 2 : 1);
-  switch (hand.result) {
-    case 'blackjack':
-      return (
-        <span className="text-win">
-          BLACKJACK! Pays 3:2 — +{(hand.payout - stake).toLocaleString()} 🪙
-        </span>
-      );
-    case 'win':
-      return (
-        <span className="text-win">
-          You win{hand.doubled ? ' (doubled)' : ''}! +
-          {(hand.payout - stake).toLocaleString()} 🪙
-        </span>
-      );
-    case 'push':
-      return <span className="muted">Push — your {stake.toLocaleString()} 🪙 is returned</span>;
-    default:
-      return (
-        <span className="text-lose">
-          {hand.player.total > 21 ? 'Bust! ' : ''}
-          {hand.dealer.cards.length === 2 && hand.dealer.total === 21 && hand.player.total <= 21
-            ? 'Dealer blackjack — '
-            : ''}
-          Lost {stake.toLocaleString()} 🪙
-        </span>
-      );
+  const cls = ['bj-hand'];
+  if (hand.active) cls.push('bj-hand-active');
+  if (showResult && hand.result) {
+    cls.push(hand.result === 'lose' ? 'bj-hand-lost' : 'bj-hand-won');
   }
+  return (
+    <div className={cls.join(' ')}>
+      <div className="bj-hand-label">
+        {label}
+        <span className="bj-total">
+          {hand.soft && hand.total <= 21 ? 'soft ' : ''}
+          {hand.total}
+          {hand.total > 21 ? ' bust' : ''}
+        </span>
+        {hand.doubled && <span className="bj-hand-bet">doubled · {stake} 🪙</span>}
+      </div>
+      <div className="bj-cards">
+        {hand.cards.map((c) => (
+          <Card key={`${c.rank}${c.suit}`} card={c} />
+        ))}
+      </div>
+      {showResult && hand.result && (
+        <div className={`bj-hand-result ${handResultClass(hand.result)}`}>
+          {handResultText(hand, stake)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function handResultClass(result) {
+  if (result === 'win' || result === 'blackjack') return 'text-win';
+  if (result === 'push') return 'muted';
+  return 'text-lose';
+}
+
+function handResultText(hand, stake) {
+  if (hand.result === 'blackjack') return `Blackjack +${(hand.payout - stake).toLocaleString()}`;
+  if (hand.result === 'win') return `Won +${(hand.payout - stake).toLocaleString()}`;
+  if (hand.result === 'push') return 'Push';
+  return hand.total > 21 ? `Bust −${stake.toLocaleString()}` : `Lost −${stake.toLocaleString()}`;
+}
+
+// Headline summary across all the player's hands.
+function Outcome({ hand }) {
+  const hands = hand.hands;
+  if (hands.length === 1) {
+    const h = hands[0];
+    const stake = h.bet * (h.doubled ? 2 : 1);
+    if (h.result === 'blackjack')
+      return <span className="text-win">Blackjack! Pays 3:2 — +{(h.payout - stake).toLocaleString()} 🪙</span>;
+    if (h.result === 'win')
+      return <span className="text-win">You win{h.doubled ? ' (doubled)' : ''}! +{(h.payout - stake).toLocaleString()} 🪙</span>;
+    if (h.result === 'push')
+      return <span className="muted">Push — your {stake.toLocaleString()} 🪙 is returned</span>;
+    return <span className="text-lose">{h.total > 21 ? 'Bust! ' : ''}Lost {stake.toLocaleString()} 🪙</span>;
+  }
+  const wagered = hands.reduce((t, h) => t + h.bet * (h.doubled ? 2 : 1), 0);
+  const net = hand.payout - wagered;
+  const wins = hands.filter((h) => h.result === 'win' || h.result === 'blackjack').length;
+  if (net > 0)
+    return <span className="text-win">{wins}/{hands.length} hands won — +{net.toLocaleString()} 🪙 net</span>;
+  if (net < 0)
+    return <span className="text-lose">Down {(-net).toLocaleString()} 🪙 across {hands.length} hands</span>;
+  return <span className="muted">Even across {hands.length} hands</span>;
 }
 
 export default function Blackjack() {
@@ -221,6 +235,8 @@ export default function Blackjack() {
   const done = hand && hand.phase === 'done' && !animating;
   const canDouble =
     inHand && hand.canDouble && balance !== null && balance >= hand.bet;
+  const canSplit =
+    inHand && hand.canSplit && balance !== null && balance >= hand.bet;
 
   return (
     <div className="blackjack">
@@ -235,7 +251,16 @@ export default function Blackjack() {
               revealCount={revealCount}
               dealSeq={dealSeq}
             />
-            <Hand label="You" hand={hand.player} />
+            <div className={`bj-player-hands ${hand.hands.length > 1 ? 'bj-multi' : ''}`}>
+              {hand.hands.map((h, i) => (
+                <PlayerHand
+                  key={i}
+                  hand={h}
+                  label={hand.hands.length > 1 ? `Hand ${i + 1}` : 'You'}
+                  showResult={done}
+                />
+              ))}
+            </div>
           </>
         ) : (
           <p className="muted">Dealer stands on 17 · Blackjack pays 3:2</p>
@@ -245,10 +270,12 @@ export default function Blackjack() {
       <div className="result-line">
         {error && <span className="text-lose">{error}</span>}
         {!error && animating && <span className="muted">Dealer draws…</span>}
-        {!error && done && <ResultBanner hand={hand} />}
+        {!error && done && <Outcome hand={hand} />}
         {!error && inHand && (
           <span className="muted">
-            {hand.doubled ? 'Doubled — one card, no more' : 'Hit, stand, or double?'}
+            {hand.hands.length > 1
+              ? `Playing hand ${hand.active + 1} of ${hand.hands.length}`
+              : 'Hit, stand, double, or split?'}
           </span>
         )}
         {!error && !hand && <span className="muted">Place your bet</span>}
@@ -282,6 +309,16 @@ export default function Blackjack() {
           >
             Double ({hand.bet * 2})
           </button>
+          {hand.canSplit && (
+            <button
+              className="btn"
+              onClick={() => act(() => api.blackjackAction('split', player.id))}
+              disabled={busy || !canSplit}
+              title={`Split your pair into two hands — adds a ${hand.bet} bet`}
+            >
+              Split ({hand.bet})
+            </button>
+          )}
         </div>
       ) : (
         <>
