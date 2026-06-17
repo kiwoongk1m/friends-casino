@@ -1,5 +1,10 @@
+// In production the client and server live on different origins (e.g. client on
+// Vercel, server on Render). VITE_API_URL points at the server. Left empty in
+// dev so requests stay same-origin and go through the Vite proxy.
+const BASE = import.meta.env.VITE_API_URL ?? '';
+
 async function request(path, options = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(BASE + path, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });

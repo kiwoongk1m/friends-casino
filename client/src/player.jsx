@@ -46,7 +46,9 @@ export function PlayerProvider({ children }) {
   // Socket lifecycle: connect once we know who we are.
   useEffect(() => {
     if (!player) return;
-    const socket = io(); // same origin, proxied to the server by Vite
+    // In dev VITE_API_URL is unset → io(undefined) connects same-origin and is
+    // proxied to the server by Vite. In production it points at the server host.
+    const socket = io(import.meta.env.VITE_API_URL || undefined);
     socketRef.current = socket;
     setSocket(socket);
     socket.on('connect', () => {
