@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { Server } from 'socket.io';
+import cors from 'cors';
 import {
   createPlayer,
   getPlayer,
@@ -20,15 +21,25 @@ import { createCrashGame } from './crash.js';
 import { createPokerTable } from './poker.js';
 import * as blackjack from './blackjack.js';
 
-// Deliberately NOT process.env.PORT — dev tooling injects PORT for the Vite
-// client, and picking it up here would make Express collide with Vite.
-const PORT = process.env.API_PORT || 3001;
+// In production the host (Render/Railway/Fly) injects PORT and we honour it.
+// Locally there's no PORT in the server's own env (dev tooling injects PORT for
+// the Vite client, not here), so we fall back to API_PORT/3001 and never
+// collide with Vite.
+const PORT = process.env.PORT || process.env.API_PORT || 3001;
+
+// When the client is served from a different origin (e.g. Vercel) cross-origin
+// requests need an explicit allow-list. Set CLIENT_ORIGIN to the deployed
+// client URL; unset (local dev behind the Vite proxy) stays same-origin.
+// No credentials: auth is a player id in the request body, not a cookie, so we
+// avoid the invalid `origin:'*' + credentials` combo browsers reject.
+const ORIGIN = process.env.CLIENT_ORIGIN || '*';
 
 const app = express();
+app.use(cors({ origin: ORIGIN }));
 app.use(express.json());
 
 const httpServer = createServer(app);
-const io = new Server(httpServer); // same-origin via Vite proxy, no CORS needed
+const io = new Server(httpServer, { cors: { origin: ORIGIN } });
 
 // ---------- real-time ----------
 
