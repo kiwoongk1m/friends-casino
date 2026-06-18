@@ -4,7 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
-const dataDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+// DATA_DIR lets the host point SQLite at a mounted persistent volume (e.g. a
+// Render Disk / Railway or Fly Volume) so wallets survive redeploys. Unset in
+// dev → the repo-local server/data folder, same as before.
+const dataDir = process.env.DATA_DIR
+  ? process.env.DATA_DIR
+  : join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 mkdirSync(dataDir, { recursive: true });
 
 export const db = new DatabaseSync(join(dataDir, 'casino.db'));
