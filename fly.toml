@@ -1,0 +1,38 @@
+# Fly config for the friends-casino backend (Express + Socket.io + node:sqlite).
+# Deploy from the REPO ROOT so the workspace lockfile is in the build context:
+#   fly deploy
+
+# CHANGE THIS to a globally-unique name (or let `fly launch` pick one).
+app = "woongs-casino-server"
+# CHANGE to the region closest to your players (sea=Seattle, ewr=New Jersey,
+# lax=Los Angeles, lhr=London, syd=Sydney, …). Must match the volume's region.
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  DATA_DIR = "/data"
+  # CHANGE to your exact Vercel URL — scheme + host, no trailing slash.
+  CLIENT_ORIGIN = "https://friends-casino-client.vercel.app"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Always-on: never scale to zero (that would freeze the poker/crash game
+  # loops and drop every WebSocket). A disk-backed single instance is correct
+  # here since in-memory state and the SQLite file can't be shared anyway.
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+# Persistent disk for the SQLite database. `source` matches the volume name you
+# create with `fly volumes create data`; `destination` must equal DATA_DIR.
+[mounts]
+  source = "data"
+  destination = "/data"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "512mb"

@@ -1,0 +1,28 @@
+# deps are installed fresh inside the image
+node_modules
+**/node_modules
+
+# client build artifacts — not needed for the server image
+client/dist
+client/src
+client/public
+client/index.html
+
+# local SQLite data must never be baked into the image
+server/data
+**/*.db
+**/*.db-shm
+**/*.db-wal
+
+# vcs / tooling / docs / scripts not used at runtime
+.git
+.github
+.claude
+docs
+scripts
+
+# misc
+*.log
+.env
+.env.*
+.DS_Store
